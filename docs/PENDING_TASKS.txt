@@ -1,0 +1,420 @@
+================================================================================
+VHOIS.AI — PENDING & FUTURE TASKS
+================================================================================
+Last updated: 2026-06-08
+Scope: AI Minutes Studio, recording detail page, backend integration, exports,
+       and related product gaps identified after the Minutes tab rebuild.
+
+This document lists work that is NOT fully implemented yet, is stubbed, or
+needs backend/API support. Completed UI shell items are noted where behavior
+is still partial.
+
+================================================================================
+1. AI MINUTES STUDIO — BACKEND API GAPS (HIGH PRIORITY)
+================================================================================
+
+1.1 Unified generation payload (frontend → backend)
+----------------------------------------------------
+STATUS: Partially wired. UI collects full payload; API accepts only a subset.
+
+The Minutes Studio UI collects:
+  - recordingId (jobId)
+  - templateKey (8 templates)
+  - outputFormat (5 formats)
+  - customPromptEnabled + prompt text
+  - tone (professional | concise | formal | friendly | executive)
+  - audience (internal | client | leadership | technical | public)
+  - length (brief | standard | detailed)
+  - promptFormat (structured | bullet_points | narrative | table_based)
+  - includeNamedSpeakers, includeDecisions, includeActionItems toggles
+
+Current backend endpoints (be/app/routes/mom.py):
+  POST /jobs/{id}/mom/generate   → MomGenerateRequest (boolean flags only)
+  POST /jobs/{id}/mom/custom     → CustomPromptRequest (prompt string only)
+  POST /jobs/{id}/mom/format     → MomFormatRequest (formatType only)
+  GET  /jobs/{id}/mom            → returns single MomContent blob
+
+Current frontend behavior (MinutesStudioTab.tsx):
+  - Formal MOM + default prompt → generateMom() with hardcoded boolean flags
+  - Any other template OR custom prompt → generateCustomContent(builtPrompt)
+  - Optional second call → generateMomFormat() for press_note, email_followup,
+    executive_summary templates only (errors silently ignored)
+
+TASKS:
+  [ ] Add backend endpoint OR extend MomGenerateRequest to accept:
+        templateKey, tone, audience, length, promptFormat, customPrompt,
+        outputFormat, includeNamedSpeakers, includeDecisions, includeActionItems
+  [ ] Pass UI toggles (includeDecisions, includeActionItems) into
+        generateMom() instead of always sending all true (fe/src/api/client.ts)
+  [ ] Map each MinutesTemplateKey to a dedicated Bedrock prompt/strategy on
+        the server (be/app/services/bedrock_service.py) rather than relying
+        on client-side prompt string assembly
+  [ ] Return structured sections consistently for all templates (not only
+        custom_content[] for non-formal templates)
+  [ ] Wire transcript prop into generation if server-side needs raw segments
+        (currently unused: transcript: _transcript in MinutesStudioTab)
+
+1.2 Template-specific generation
+--------------------------------
+STATUS: UI-only. Templates change prompt text locally; backend has no template
+        concept.
+
+TASKS:
+  [ ] Backend: store templateKey on each generation
+  [ ] Backend: dedicated prompts per template (formal_mom, executive_summary,
+        action_items, decision_log, press_note, whatsapp_summary,
+        email_followup, client_update)
+  [ ] Ensure action_items template returns rich action_items[] with owner,
+        deadline, priority from Bedrock (not just custom_content blob)
+  [ ] Ensure whatsapp_summary / email_followup / press_note populate
+        MomContent.formats[] OR dedicated fields (see adapter mapping below)
+
+1.3 Output format selection
+---------------------------
+STATUS: UI state only. outputFormat is saved in version metadata but does NOT:
+        - change the generation API call
+        - filter/highlight the displayed output sections
+        - change copy/download content format
+
+TASKS:
+  [ ] When user selects Output Format in sidebar, either:
+        (a) trigger targeted generation for that format, OR
+        (b) scroll/highlight the matching section in Generated Minutes panel
+  [ ] buildMinutesMarkdown / copy / download should respect selected format:
+        structured_minutes | brief_summary | whatsapp_summary | email_draft |
+        press_note
+  [ ] Add format-specific export builders (partially exist in minutesExport.ts)
+
+1.4 Format enrichment (second API call)
+---------------------------------------
+STATUS: Best-effort. After custom generation, frontend optionally calls
+        generateMomFormat() for 3 template keys. Failures are swallowed.
+
+TASKS:
+  [ ] Decide single-call vs multi-call strategy (prefer single backend call)
+  [ ] Surface format enrichment errors to user (toast) instead of silent catch
+  [ ] Map all 8 templates to correct MomFormatType values:
+        newspaper | executive_brief | email_recap | bullet_brief | social_post
+  [ ] Add whatsapp-specific format type if bullet_brief mapping is insufficient
+
+1.5 MomContent → GeneratedMinutes adapter gaps
+------------------------------------------------
+STATUS: Heuristic mapping in fe/src/utils/minutesAdapters.ts
+
+Known limitations:
+  - whatsappSummary inferred from formats, custom_content keywords, or
+    truncated summary fallback
+  - emailDraft / pressNote inferred from formats or keyword search in
+    custom_content titles/prompts
+  - risksAndFollowUps merges risks_or_blockers + follow_up_questions
+  - action item status always "open" (no done/blocked from backend)
+  - dueDate depends on backend returning deadline on ActionItem
+
+TASKS:
+  [ ] Backend: return explicit fields or typed formats for whatsapp, email,
+        press note in MomContent
+  [ ] Backend: support action item status updates
+  [ ] Frontend: remove keyword-heuristic fallbacks once API is stable
+
+================================================================================
+2. VERSION HISTORY (HIGH PRIORITY)
+================================================================================
+
+STATUS: Client-side only (React state in MinutesStudioTab).
+
+Current behavior:
+  - versions[] array lives in component state
+  - Lost on page refresh / navigation
+  - Only one mom.json stored per job in S3 (backend overwrites on regenerate)
+  - Initial load: if existingMom from GET /mom, creates local "v1" entry
+  - Regenerate adds v2, v3… locally but backend still stores single file
+
+TASKS:
+  [ ] Backend: versioned MOM storage
+        e.g. jobs/{uid}/{jobId}/result/mom/v1.json, v2.json, or array in DB
+  [ ] Backend: GET /jobs/{id}/mom/versions — list version metadata
+  [ ] Backend: GET /jobs/{id}/mom/versions/{versionId} — fetch specific version
+  [ ] Backend: POST generation returns version id + createdAt
+  [ ] Frontend: hydrate version history from API on mount
+  [ ] Frontend: "View all" in Version History panel (currently no-op button)
+  [ ] Frontend: persist activeVersionId across sessions (optional)
+  [ ] Define version naming convention (v1, v2 vs v0.1, v0.2 — currently mixed)
+
+================================================================================
+3. EXPORT — PDF / DOCX / ADVANCED DOWNLOADS (HIGH PRIORITY)
+================================================================================
+
+STATUS: Stub implementations in fe/src/utils/minutesExport.ts
+
+Current behavior:
+  - MD  → real markdown file download
+  - TXT → markdown stripped of headings/pipes (basic plain text)
+  - DOCX → downloads markdown with .doc extension and application/msword MIME
+           (NOT a real Word document)
+  - PDF  → downloads markdown with .pdf extension and application/pdf MIME
+           (NOT a real PDF)
+
+Generated Minutes panel download dropdown only offers: Markdown (.md), Plain text (.txt)
+Sidebar/mobile Quick Export offers: PDF, DOCX, TXT, MD (all via exportMinutes())
+
+TASKS:
+  [ ] PDF: integrate library (e.g. jsPDF, pdfmake, or server-side Puppeteer/
+        wkhtmltopdf) for proper layout with sections and action item table
+  [ ] DOCX: integrate docx library (e.g. docx npm package) or backend export
+        endpoint returning .docx binary
+  [ ] Backend option: POST /jobs/{id}/mom/export { format: pdf|docx|txt|md }
+  [ ] Copy should respect selected output format (currently always full markdown)
+  [ ] Add download options to Generated Minutes header dropdown (PDF/DOCX)
+  [ ] Branded export template (logo, recording name, date, Vhois.ai footer)
+
+================================================================================
+4. PROMPT EDITOR — SAVE & PERSISTENCE (MEDIUM PRIORITY)
+================================================================================
+
+STATUS: Session-only. No save-to-profile or save-to-recording.
+
+Spec mentioned onSavePrompt — not implemented.
+
+Current behavior:
+  - Prompt text resets when template changes UNLESS user manually edited
+    (promptEditedRef tracks edits)
+  - "Use my custom prompt" toggle works for generation routing
+  - Tone/format/audience/length appended to prompt string client-side only
+
+TASKS:
+  [ ] Save custom prompt per user (account settings) — backend + DB
+  [ ] Save prompt per recording/job — backend field on job or mom metadata
+  [ ] "Manage" button in Templates sidebar panel — currently no-op
+  [ ] Persist last-used template + options in localStorage as interim solution
+  [ ] Confirm-before-discard when switching templates with unsaved edits
+        (currently silent: only preserves if promptEditedRef is true)
+
+================================================================================
+5. ACTION ITEMS — INTERACTIVITY (MEDIUM PRIORITY)
+================================================================================
+
+STATUS: Display-only.
+
+Current behavior:
+  - Checkbox column is decorative (□), not interactive
+  - Status (open/done/blocked) never changes
+  - Due date color coding works if backend returns parseable deadline strings
+  - No edit owner/due date inline
+
+TASKS:
+  [ ] Interactive checkboxes with local or persisted status
+  [ ] Backend: PATCH action item status on MomContent
+  [ ] Inline edit owner / due date
+  [ ] Sync action items with external task tools (future integration)
+  [ ] Validate/improve due date parsing (backend may return free-text deadlines)
+
+================================================================================
+6. RECORDING DETAIL SHELL — MISSING FEATURES (MEDIUM PRIORITY)
+================================================================================
+
+6.1 Share action
+----------------
+STATUS: Not implemented.
+
+Spec requires Delete | Share | Export in header.
+Current RecordingHeader: Delete + Export only.
+
+TASKS:
+  [ ] Share button (desktop header + mobile overflow menu)
+  [ ] Share flow: copy link, email, or generate shareable read-only URL
+  [ ] Backend: optional share tokens / public view route with auth expiry
+
+6.2 Export dropdown in header
+------------------------------
+STATUS: Export button navigates to Export tab, not a dropdown.
+
+TASKS:
+  [ ] Replace single Export button with dropdown (PDF/DOCX/TXT/MD/JSON)
+  [ ] Context-aware: export transcript vs minutes vs full bundle
+
+================================================================================
+7. UI / UX POLISH (MEDIUM–LOW PRIORITY)
+================================================================================
+
+7.1 Icons & visual fidelity
+-----------------------------
+  [ ] Replace emoji template icons (📄 ✓ ☑) with Lucide/icon system icons
+        per mockup (FileText, FileCheck, CheckSquare, Scale, etc.)
+  [ ] Template chip tooltips — title attribute exists; consider rich tooltip
+  [ ] Purple sparkle hero icon — currently text "✦"; match mockup asset
+  [ ] Focus trap for mobile bottom sheets (accessibility spec)
+  [ ] aria-live region for generation success/error announcements
+
+7.2 Output format scroll/highlight
+------------------------------------
+  [ ] When output format selected in sidebar, scroll Generated Minutes panel
+        to WhatsApp / Email / Press Note / Summary section
+
+7.3 Regenerate semantics
+------------------------
+  [ ] Clarify whether Regenerate creates new version or overwrites
+  [ ] Show diff between versions (future, depends on version history API)
+
+7.4 Error handling
+------------------
+  [ ] Format enrichment silent failure — show user-visible warning
+  [ ] Retry should focus prompt editor ("Edit prompt" action in error state)
+  [ ] Network timeout / 502 from Bedrock — friendly retry with backoff
+
+7.5 Component split (optional cleanup)
+--------------------------------------
+Spec suggested separate files; consolidated into MinutesRightSidebar and
+MobileMinutesSheets. Optional future split:
+  TemplatesPanel.tsx, OutputFormatsPanel.tsx, VersionHistoryPanel.tsx,
+  QuickExportPanel.tsx
+
+================================================================================
+8. BACKEND — EXISTING MOM API ENHANCEMENTS (MEDIUM PRIORITY)
+================================================================================
+
+File references:
+  be/app/routes/mom.py
+  be/app/services/job_service.py
+  be/app/services/bedrock_service.py
+  be/app/schemas.py
+
+8.1 MomGenerateRequest expansion
+--------------------------------
+Current fields: includeSummary, includeActionItems, includeDecisions,
+includeRisks, includeSpeakerInsights, includeMeetingInsights
+
+Suggested additions:
+  templateKey, tone, audience, length, promptFormat, prompt, outputFormat
+
+8.2 Structured response for alternate templates
+---------------------------------------------
+generate_custom_content() appends to custom_content[] array — does NOT merge
+into summary/decisions/action_items. Minutes Studio expects structured cards.
+
+Options:
+  A) Extend Bedrock custom generation to return full MomContent shape
+  B) Add template-aware generation path that writes structured fields
+  C) Frontend parser to split custom_content into sections (fragile)
+
+8.3 Rate limiting & cost controls
+---------------------------------
+  [ ] Per-user generation limits
+  [ ] Idempotency key for regenerate
+  [ ] Async generation with job polling for long transcripts
+
+8.4 Speaker-aware generation
+----------------------------
+  [ ] includeNamedSpeakers toggle should pass speakerMap to Bedrock prompt
+  [ ] Verify remap_mom_speaker_names() runs after all generation paths
+
+================================================================================
+9. TRANSCRIPT TAB — RELATED FOLLOW-UPS (LOW–MEDIUM PRIORITY)
+================================================================================
+
+(Mostly complete; items noted for cross-tab consistency)
+
+  [ ] Waveform: verify audio-url endpoint in production (GET /api/jobs/{id}/audio-url)
+  [ ] Real-time transcript updates via WebSocket (if planned)
+  [ ] Segment edit persistence to backend (if not already saved)
+  [ ] Speaker name changes should reflect immediately in regenerated minutes
+        (backend remap exists; verify end-to-end after regen)
+
+================================================================================
+10. INSIGHTS & EXPORT TABS — CONSISTENCY (LOW PRIORITY)
+================================================================================
+
+  [ ] Align Insights tab PromptStudio styling with Minutes Studio prompt editor
+  [ ] Export tab (RawDataPanel): add minutes export shortcuts linking to
+        Minutes Studio formats
+  [ ] Cross-tab state: generating minutes should refresh Insights dashboard data
+
+================================================================================
+11. TESTING & QA CHECKLIST (REQUIRED BEFORE PRODUCTION)
+================================================================================
+
+Manual QA:
+  [ ] Desktop layout ≥1024px: main + right sidebar ~74/26
+  [ ] Tablet 768–1023px: sidebar stacks below main content
+  [ ] Mobile <768px: bottom action bar + all four bottom sheets
+  [ ] Generate Minutes with Formal MOM (default API path)
+  [ ] Generate with each of 8 templates
+  [ ] Custom prompt toggle ON/OFF
+  [ ] Cmd+Enter / Ctrl+Enter keyboard shortcut
+  [ ] Regenerate, Copy, Download (all formats)
+  [ ] Version switching in sidebar (local state)
+  [ ] Empty state, loading skeletons, error state + retry
+  [ ] Transcript-not-ready disabled state on Generate button
+  [ ] Page refresh: minutes from GET /mom load as v1; local versions lost
+
+Automated tests (none exist yet for Minutes Studio):
+  [ ] Unit: minutesAdapters.normalizeMomToGenerated()
+  [ ] Unit: buildGenerationPrompt(), buildMinutesMarkdown()
+  [ ] Component: MinutesStudioTab generation flow (mock API)
+  [ ] E2E: full generate → view → export path
+
+================================================================================
+12. DEVOPS / BUILD ENVIRONMENT (LOW PRIORITY)
+================================================================================
+
+Observed during development:
+  [ ] fe/node_modules/.tmp owned by root — breaks tsc for non-root users
+  [ ] fe/dist owned by root — breaks vite build
+  [ ] Fix: run npm/docker as consistent user or chown in deploy script
+
+  [ ] Document run.command / local dev setup for Minutes tab testing
+  [ ] Production deploy verification on https://dashboard.vhoisai.in
+
+================================================================================
+13. PRIORITY SUMMARY
+================================================================================
+
+P0 — Must have for production-quality Minutes Studio:
+  1. Backend template-aware structured generation (Section 1.1, 1.2, 8.2)
+  2. Wire UI toggles to generateMom API (Section 1.1)
+  3. Real PDF and DOCX export (Section 3)
+  4. Version history API + persistence (Section 2)
+  5. Output format affects display/export (Section 1.3)
+
+P1 — Important product completeness:
+  6. Share action (Section 6.1)
+  7. Prompt save/persistence (Section 4)
+  8. Format enrichment error handling (Section 1.4, 7.4)
+  9. Action item interactivity (Section 5)
+
+P2 — Polish & scale:
+  10. Icon/visual mockup parity (Section 7.1)
+  11. Automated tests (Section 11)
+  12. Rate limiting & async generation (Section 8.3)
+  13. DevOps permissions fix (Section 12)
+
+================================================================================
+14. KEY FILE REFERENCE
+================================================================================
+
+Frontend — Minutes Studio:
+  fe/src/components/minutes/MinutesStudioTab.tsx    Main orchestrator
+  fe/src/components/minutes/MinutesHero.tsx
+  fe/src/components/minutes/QuickTemplateChips.tsx
+  fe/src/components/minutes/PromptEditorCard.tsx
+  fe/src/components/minutes/GeneratedMinutesPanel.tsx
+  fe/src/components/minutes/ActionItemsTable.tsx
+  fe/src/components/minutes/MinutesRightSidebar.tsx
+  fe/src/components/minutes/MobileMinutesActions.tsx
+  fe/src/components/minutes/MobileMinutesSheets.tsx
+  fe/src/types/minutes.ts
+  fe/src/utils/minutesTemplates.ts
+  fe/src/utils/minutesAdapters.ts
+  fe/src/utils/minutesExport.ts
+  fe/src/pages/AudioDetailPage.tsx                  Tab wiring
+  fe/src/api/client.ts                              API client
+  fe/src/styles.css                                 .mom-studio styles
+
+Backend — MOM:
+  be/app/routes/mom.py
+  be/app/services/job_service.py                    generate_mom, format, custom
+  be/app/services/bedrock_service.py                LLM prompts
+  be/app/schemas.py                                 MomGenerateRequest, MomContent
+
+================================================================================
+END OF DOCUMENT
+================================================================================

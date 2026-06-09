@@ -1,0 +1,26 @@
+# Install:
+#   sudo cp deploy/vhois-demo-backend.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable vhois-demo-backend
+#   sudo systemctl start vhois-demo-backend
+#
+# Logs: journalctl -u vhois-demo-backend -f
+
+[Unit]
+Description=Vhois Demo FastAPI Backend
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/vhois-ai-demo-product/be
+EnvironmentFile=/opt/vhois-ai-demo-product/be/.env
+ExecStart=/opt/vhois-ai-demo-product/be/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

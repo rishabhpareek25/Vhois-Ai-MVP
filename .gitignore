@@ -1,0 +1,20 @@
+# Secrets
+be/.env
+.env
+*.pem
+
+# Python
+be/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / frontend
+fe/node_modules/
+fe/dist/
+
+# OS / IDE
+.DS_Store
+*.swp
+.idea/
+.vscode/

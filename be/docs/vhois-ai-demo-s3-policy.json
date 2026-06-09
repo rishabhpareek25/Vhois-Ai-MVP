@@ -1,0 +1,59 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "S3BucketCORS",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutBucketCORS",
+        "s3:GetBucketCORS"
+      ],
+      "Resource": "arn:aws:s3:::vhois-ai-demo-platform-use1"
+    },
+    {
+      "Sid": "ListBucketOnlyThisBucket",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket"
+      ],
+      "Resource": "arn:aws:s3:::vhois-ai-demo-platform-use1"
+    },
+    {
+      "Sid": "ReadWriteObjectsOnlyThisBucket",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::vhois-ai-demo-platform-use1/*"
+    },
+    {
+      "Sid": "DynamoDBJobsTable",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable",
+        "dynamodb:PutItem",
+        "dynamodb:GetItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:Scan",
+        "dynamodb:CreateTable"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:164607046276:table/VhoisDemoJobs"
+    },
+    {
+      "Sid": "BedrockInvokeAllTextModels",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream",
+        "bedrock:GetInferenceProfile",
+        "bedrock:ListFoundationModels"
+      ],
+      "Resource": [
+        "arn:aws:bedrock:*::foundation-model/*",
+        "arn:aws:bedrock:*:164607046276:inference-profile/*"
+      ]
+    }
+  ]
+}
