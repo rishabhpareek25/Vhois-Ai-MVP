@@ -86,14 +86,66 @@ def extract_unique_speakers(segments: list[dict[str, Any]]) -> list[str]:
     return ordered
 
 
+def extract_self_introduced_names(segments: list[dict[str, Any]]) -> dict[str, str]:
+    """Assign names from self-introductions to the speaker who said them."""
+    patterns = [
+        re.compile(r"मेरा\s+नाम\s+(.+?)\s+है", re.UNICODE),
+        re.compile(
+            r"(?i)(?:mera naam|my name is|i am|i'm|this is|naam hai)\s+"
+            r"([\u0900-\u097FA-Za-z][\u0900-\u097FA-Za-z\s]{1,48}?)"
+            r"(?:\s+(?:hai|here|and|\.|,|$)|$)",
+            re.UNICODE,
+        ),
+        re.compile(r"(?i)call me\s+([\w\s\u0900-\u097F]{2,40})", re.UNICODE),
+    ]
+    out: dict[str, str] = {}
+    for segment in segments:
+        speaker = segment.get("speaker", "")
+        if not speaker:
+            continue
+        text = (segment.get("text") or "").strip()
+        if not text:
+            continue
+        for pattern in patterns:
+            match = pattern.search(text)
+            if not match:
+                continue
+            name = re.sub(r"\s+", " ", match.group(1).strip(" .,;"))
+            if len(name) >= 2 and name.lower() not in ("null", "none", "unknown") and is_latin_speaker_name(name):
+                out[speaker] = name
+            break
+    return out
+
+
 def merge_speaker_maps(existing: dict[str, str], detected: dict[str, str]) -> dict[str, str]:
     """Keep manual names; fill only empty speaker slots from auto-detection."""
     merged = dict(existing or {})
     for speaker_id, name in (detected or {}).items():
         cleaned = (name or "").strip()
-        if cleaned and cleaned.lower() not in ("null", "none", "unknown") and not merged.get(speaker_id):
+        if (
+            cleaned
+            and cleaned.lower() not in ("null", "none", "unknown")
+            and is_latin_speaker_name(cleaned)
+            and not merged.get(speaker_id)
+        ):
             merged[speaker_id] = cleaned
     return merged
+
+
+def is_latin_speaker_name(name: str) -> bool:
+    letters = [c for c in name if c.isalpha()]
+    if not letters:
+        return False
+    latin = sum(1 for c in letters if ord(c) < 128)
+    return latin / len(letters) >= 0.85
+
+
+def english_only_speaker_map(speaker_map: dict[str, str]) -> dict[str, str]:
+    """Drop non-Latin names so AI detection can fill English romanized names."""
+    return {
+        k: (v if is_latin_speaker_name(v) else "")
+        for k, v in (speaker_map or {}).items()
+    }
 
 
 def remap_mom_speaker_names(mom: dict[str, Any], speaker_map: dict[str, str]) -> dict[str, Any]:
@@ -154,4 +206,49 @@ def remap_mom_speaker_names(mom: dict[str, Any], speaker_map: dict[str, str]) ->
                 if isinstance(row, dict) and isinstance(row.get("speaker"), str):
                     row["speaker"] = swap(row["speaker"])
 
+    user_edits = result.get("user_edits")
+    if isinstance(user_edits, dict):
+        result["user_edits"] = _remap_user_edits_dict(user_edits, swap)
+
     return result
+
+
+def _remap_user_edits_dict(user_edits: dict[str, Any], swap: Any) -> dict[str, Any]:
+    out = dict(user_edits)
+    for prose_key in ("summary", "whatsapp_summary", "email_draft", "press_note"):
+        block = out.get(prose_key)
+        if isinstance(block, dict) and isinstance(block.get("note"), str):
+            block["note"] = swap(block["note"])
+
+    for list_key in ("key_discussion_points", "decisions", "risks_or_blockers"):
+        if isinstance(out.get(list_key), list):
+            out[list_key] = [
+                {**item, "text": swap(str(item.get("text", "")))}
+                if isinstance(item, dict)
+                else item
+                for item in out[list_key]
+            ]
+
+    if isinstance(out.get("action_items"), list):
+        for item in out["action_items"]:
+            if isinstance(item, dict):
+                if isinstance(item.get("task"), str):
+                    item["task"] = swap(item["task"])
+                if isinstance(item.get("owner"), str):
+                    item["owner"] = swap(item["owner"])
+
+    ins = out.get("insights")
+    if isinstance(ins, dict):
+        if isinstance(ins.get("managerSummary"), dict) and isinstance(ins["managerSummary"].get("note"), str):
+            ins["managerSummary"]["note"] = swap(ins["managerSummary"]["note"])
+        for list_key in ("keyInsights", "coachingOpportunities", "nextBestActions"):
+            if isinstance(ins.get(list_key), list):
+                ins[list_key] = [
+                    {**item, "text": swap(str(item.get("text", "")))}
+                    if isinstance(item, dict)
+                    else item
+                    for item in ins[list_key]
+                ]
+        out["insights"] = ins
+
+    return out

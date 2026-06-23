@@ -150,6 +150,43 @@ def invoke_text(
     return extract_text_from_invoke_body(json.loads(raw_body))
 
 
+def invoke_stream(
+    client: Any,
+    model_id: str,
+    prompt: str,
+    *,
+    max_tokens: int = 200,
+    temperature: float = 0.2,
+    prefer_converse: bool = True,
+) -> Any:
+    """Yields text chunks from Bedrock stream; falls back to single invoke if stream not supported."""
+    if prefer_converse and _supports_converse(model_id):
+        try:
+            response = client.converse_stream(
+                modelId=model_id,
+                messages=[{"role": "user", "content": [{"text": prompt}]}],
+                inferenceConfig={
+                    "maxTokens": max_tokens,
+                    "temperature": temperature,
+                },
+            )
+            for chunk in response.get("stream", []):
+                if "contentBlockDelta" in chunk:
+                    delta = chunk["contentBlockDelta"].get("delta", {})
+                    if "text" in delta:
+                        yield delta["text"]
+            return
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code not in ("ValidationException", "AccessDeniedException"):
+                raise
+            logger.debug("Converse stream failed for %s (%s), falling back to invoke_text", model_id, code)
+
+    # Fallback if streaming is not supported by the model/region
+    text = invoke_text(client, model_id, prompt, max_tokens=max_tokens, temperature=temperature, prefer_converse=prefer_converse)
+    yield text
+
+
 def _supports_converse(model_id: str) -> bool:
     mid = model_id.lower()
     if mid.startswith(("apac.", "us.", "eu.", "global.")):

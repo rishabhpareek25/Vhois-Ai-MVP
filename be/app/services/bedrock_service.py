@@ -12,27 +12,41 @@ from app.config import get_settings
 from app.services.bedrock_invoke import (
     BedrockInvokeError,
     invoke_text,
+    invoke_stream,
     probe_model as probe_runtime_model,
 )
 from app.services.bedrock_mantle import (
     MantleError,
     MantleHTTPError,
     chat_completion as mantle_chat,
+    chat_stream as mantle_stream,
     probe_model as probe_mantle_model,
 )
 
-settings = get_settings()
+from app.schemas import MomGenerateRequest
+from app.config import get_settings
 logger = logging.getLogger(__name__)
+
+settings = get_settings()
 
 MOM_PROMPT_TEMPLATE = """You are an expert meeting analyst for Indian and global teams.
 Convert the following transcript into professional Minutes of Meeting.
 Return strict JSON only. Do not include markdown.
 
+Meeting characteristics:
+- Template: {template}
+- Tone: {tone}
+- Audience: {audience}
+- Length/Detail: {length}
+- Format style: {prompt_format}
+- Custom Instructions: {custom_prompt}
+
 Language rules:
 - The transcript may be in English, Hindi, Tamil, Telugu, Bengali, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Urdu, or other Indian languages, or mixed (code-switching).
-- Write the MOM in the SAME language(s) as the transcript. If the transcript is mostly Hindi, write Hindi; if English, write English; if mixed, you may use mixed professional language.
+- You MUST perfectly understand the entire mixed language context.
+- IMPORTANT: You MUST write your final response, including the MOM, summary, and all notes, ENTIRELY IN ENGLISH, regardless of the language spoken in the transcript.
+- Translate key concepts perfectly into professional English.
 - Keep proper nouns, product names, and numbers as in the transcript.
-- Do not translate to English unless the transcript is entirely in English.
 
 Schema:
 {{
@@ -92,19 +106,52 @@ Include these sections in your output:
 - speaker_insights: {include_speaker_insights}
 - meeting_insights: {include_meeting_insights}
 
+If a section is 'False', you may omit it or leave it empty.
+
 Transcript:
 {transcript_text}
 """
 
 SPEAKER_DETECT_PROMPT = """Identify real person names for each speaker ID from this meeting transcript.
-Return strict JSON only. Use null when the name cannot be determined confidently from introductions or direct address.
+Return strict JSON only. Use null when the name cannot be determined confidently.
+
+CRITICAL RULES:
+1. If a speaker introduces themselves ("mera naam", "my name is", "मेरा नाम", "I am"), assign that name ONLY to the speaker ID on whose line the introduction appears — never to another speaker.
+2. Support Hindi, Hinglish, and English introductions in the same transcript.
+3. Do not guess from context when another speaker mentions someone's name; only use clear self-introductions or direct role labels.
+4. Prefer null over a wrong assignment.
+5. LANGUAGE: Every name value MUST be written in English using Latin/Roman script only (e.g. "Umar Qasim", "Rishabh", "Priya"). NEVER use Devanagari, Tamil, Telugu, or other native scripts. Romanize names from any source language.
+6. Use standard English spelling for common Indian names when confident (e.g. "Rishabh" not "Rishab").
 
 Keys must be exactly: {speaker_ids}
 
-Example: {{"SPEAKER_00": "Rahul", "SPEAKER_01": null}}
+Example: {{"SPEAKER_00": "Umar Qasim", "SPEAKER_01": null}}
 
 Transcript:
 {transcript_text}
+"""
+
+TRANSLATE_TRANSCRIPT_PROMPT = """You are an expert meeting translator for Indian and global teams.
+
+STEP 1 — Read the FULL transcript context below (all segments) to understand the topic, speakers, relationships, idioms, and terminology. The source may be Hindi, Hinglish, Tamil, Telugu, Bengali, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Urdu, or mixed with English.
+
+STEP 2 — Translate EACH numbered segment into natural, professional English using that context. Preserve speaker intent, tone, and business meaning.
+
+OUTPUT — Strict JSON only (no markdown):
+{{"segments": [{{"i": <index>, "text": "<english translation>"}}, ...]}}
+
+RULES:
+- Include EVERY segment index in this batch exactly once: {indices}
+- Do NOT merge, split, or reorder segments.
+- Keep proper nouns recognizable; romanize names in Latin script.
+- Preserve numbers, dates, and product names.
+- If a segment is already English, keep it (light grammar polish only).
+- Do not add commentary or extra fields.
+
+{context_block}
+
+Segments to translate (JSON):
+{segments_json}
 """
 
 MOM_FORMAT_PROMPTS: dict[str, tuple[str, str]] = {
@@ -252,20 +299,21 @@ class BedrockService:
     def generate_mom(
         self,
         transcript_text: str,
-        include_summary: bool = True,
-        include_action_items: bool = True,
-        include_decisions: bool = True,
-        include_risks: bool = True,
-        include_speaker_insights: bool = True,
-        include_meeting_insights: bool = True,
+        request: MomGenerateRequest,
     ) -> dict[str, Any]:
         prompt = MOM_PROMPT_TEMPLATE.format(
-            include_summary=include_summary,
-            include_action_items=include_action_items,
-            include_decisions=include_decisions,
-            include_risks=include_risks,
-            include_speaker_insights=include_speaker_insights,
-            include_meeting_insights=include_meeting_insights,
+            template=request.templateKey,
+            tone=request.tone,
+            audience=request.audience,
+            length=request.length,
+            prompt_format=request.promptFormat,
+            custom_prompt=request.customPrompt if request.customPrompt else "None",
+            include_summary=request.includeSummary,
+            include_action_items=request.includeActionItems,
+            include_decisions=request.includeDecisions,
+            include_risks=request.includeRisks,
+            include_speaker_insights=request.includeSpeakerInsights,
+            include_meeting_insights=request.includeMeetingInsights,
             transcript_text=transcript_text,
         )
 
@@ -290,7 +338,10 @@ class BedrockService:
         try:
             data = self._invoke_json(
                 prompt,
-                system="You identify speaker names from transcripts. Output valid JSON only.",
+                system=(
+                    "You identify speaker names from transcripts. "
+                    "Output valid JSON only. All name values must use English/Latin script — never Devanagari or other scripts."
+                ),
                 max_tokens=512,
             )
         except Exception as exc:
@@ -302,8 +353,77 @@ class BedrockService:
         for sid in speaker_ids:
             val = data.get(sid)
             if val and str(val).strip().lower() not in ("null", "none", "unknown"):
-                out[sid] = str(val).strip()
+                cleaned = str(val).strip()
+                if self._is_latin_name(cleaned):
+                    out[sid] = cleaned
         return out
+
+    @staticmethod
+    def _is_latin_name(name: str) -> bool:
+        letters = [c for c in name if c.isalpha()]
+        if not letters:
+            return False
+        latin = sum(1 for c in letters if ord(c) < 128)
+        return latin / len(letters) >= 0.85
+
+    def translate_transcript_segments(self, segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not segments:
+            return []
+        translated = [dict(s) for s in segments]
+        chunk_size = 35
+        for start in range(0, len(segments), chunk_size):
+            chunk = segments[start : start + chunk_size]
+            indices = list(range(start, start + len(chunk)))
+            payload = [
+                {
+                    "i": start + j,
+                    "speaker": seg.get("speaker", "SPEAKER_00"),
+                    "start": seg.get("start", 0.0),
+                    "end": seg.get("end", 0.0),
+                    "text": seg.get("text", ""),
+                }
+                for j, seg in enumerate(chunk)
+            ]
+            context_block = ""
+            if start > 0:
+                prev_lines = []
+                for k in range(max(0, start - 3), start):
+                    prev_lines.append({"i": k, "text": translated[k].get("text", "")})
+                if prev_lines:
+                    context_block = (
+                        "Context — preceding segments already translated to English:\n"
+                        + json.dumps(prev_lines, ensure_ascii=False)
+                    )
+            prompt = TRANSLATE_TRANSCRIPT_PROMPT.format(
+                indices=json.dumps(indices),
+                context_block=context_block or "This is the first batch.",
+                segments_json=json.dumps(payload, ensure_ascii=False),
+            )
+            data = self._invoke_json(
+                prompt,
+                system=(
+                    "You translate meeting transcripts to English with full conversational context. "
+                    "Output valid JSON only."
+                ),
+                max_tokens=8192,
+            )
+            items = data.get("segments") if isinstance(data, dict) else None
+            if not isinstance(items, list):
+                raise ValueError("Translation response missing segments array")
+            by_index: dict[int, str] = {}
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                idx = item.get("i")
+                text = item.get("text")
+                if isinstance(idx, int) and isinstance(text, str):
+                    by_index[idx] = text.strip()
+            missing = [i for i in indices if i not in by_index]
+            if missing:
+                raise ValueError(f"Translation incomplete — missing segment indices: {missing[:5]}")
+            for idx in indices:
+                translated[idx]["text"] = by_index[idx]
+        return translated
 
     def generate_format(self, transcript_text: str, format_type: str) -> dict[str, str]:
         spec = MOM_FORMAT_PROMPTS.get(format_type)
@@ -378,6 +498,12 @@ Include coaching actions: {include_coaching}
 Include risk events: {include_risk_events}
 
 Manager request: {extra}
+
+Language rules:
+- The transcript may be in English, Hindi, or other Indian languages (or mixed code-switching).
+- You MUST perfectly understand the entire mixed language context.
+- IMPORTANT: You MUST write your final response, including all insights, summaries, and quotes, ENTIRELY IN ENGLISH, regardless of the language spoken in the transcript.
+- Translate any quotes or key concepts perfectly into professional English.
 
 Return strict JSON only matching this schema (all numeric scores 0-100 unless percent):
 {{
@@ -470,6 +596,59 @@ Transcript:
             system="You are a data analyst for meetings. Output valid JSON with chart data.",
             max_tokens=settings.bedrock_mantle_max_tokens,
         )
+
+    def stream_copilot_suggestion(self, context: str) -> Any:
+        prompt = f"""You are an expert real-time AI assistant for a live agent.
+Based on the conversation context, provide an immediate, crisp, 2-3 bullet point answer or suggestion.
+Keep it extremely concise (max 60 words). Do NOT use filler words. Do NOT include markdown fences.
+
+Context:
+{context}
+"""
+        if self._uses_mantle():
+            model_id = self._mantle_model()
+            try:
+                for chunk in mantle_stream(
+                    model_id,
+                    prompt,
+                    max_tokens=150,
+                    temperature=0.2,
+                    system="You are an expert AI Copilot. Output crisp bullet points only.",
+                ):
+                    yield chunk
+                set_active_model_id(model_id)
+                return
+            except MantleHTTPError as exc:
+                if exc.status_code not in (401, 403):
+                    yield f"Error: {_format_mantle_failure(MantleError(exc.model_id, exc.status_code, exc.message))}"
+                    return
+                logger.warning("Mantle HTTP %s — falling back to Bedrock runtime", exc.status_code)
+
+        errors: list[BedrockInvokeError] = []
+        for model_id in self._models_to_try():
+            try:
+                for chunk in invoke_stream(
+                    self.client,
+                    model_id,
+                    prompt,
+                    max_tokens=150,
+                    temperature=0.2,
+                    prefer_converse=settings.bedrock_use_converse,
+                ):
+                    yield chunk
+                set_active_model_id(model_id)
+                return
+            except ClientError as exc:
+                errors.append(
+                    BedrockInvokeError(
+                        model_id=model_id,
+                        code=exc.response.get("Error", {}).get("Code", ""),
+                        message=exc.response.get("Error", {}).get("Message", str(exc)),
+                    )
+                )
+        
+        yield "Unable to generate suggestion at this time."
+
 
     def _invoke_json(self, prompt: str, *, system: str, max_tokens: int = 4096) -> dict[str, Any]:
         if self._uses_mantle():

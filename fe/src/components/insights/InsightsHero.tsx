@@ -1,11 +1,13 @@
 type Props = {
   generating: boolean;
   disabled?: boolean;
+  hasInsights?: boolean;
   onGenerate: () => void;
-  onRerun: () => void;
 };
 
-export function InsightsHero({ generating, disabled, onGenerate, onRerun }: Props) {
+export function InsightsHero({ generating, disabled, hasInsights, onGenerate }: Props) {
+  const actionLabel = hasInsights ? "Regenerate Insights" : "Generate Insights";
+
   return (
     <section className="ins-hero-card">
       <div className="ins-hero-body">
@@ -30,11 +32,8 @@ export function InsightsHero({ generating, disabled, onGenerate, onRerun }: Prop
               Generating…
             </>
           ) : (
-            "Generate Insights"
+            actionLabel
           )}
-        </button>
-        <button type="button" className="ins-btn-secondary" disabled={disabled || generating} onClick={onRerun}>
-          Re-run analysis
         </button>
       </div>
     </section>

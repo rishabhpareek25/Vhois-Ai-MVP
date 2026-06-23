@@ -8,6 +8,9 @@ from app.schemas import (
     MomFormatRequest,
     MomGenerateRequest,
     MomResponse,
+    MomUpdateRequest,
+    MomUpdateResponse,
+    MomVersionsResponse,
 )
 from app.services.job_service import job_service
 
@@ -24,6 +27,25 @@ def generate_mom(
 @router.get("/{job_id}/mom", response_model=MomResponse)
 def get_mom(job_id: str, user: AuthUser = Depends(get_current_user)) -> MomResponse:
     return job_service.get_mom(job_id, user.user_id)
+
+
+@router.patch("/{job_id}/mom", response_model=MomUpdateResponse)
+def update_mom(
+    job_id: str, request: MomUpdateRequest, user: AuthUser = Depends(get_current_user)
+) -> MomUpdateResponse:
+    return job_service.update_mom_user_edits(
+        job_id, user.user_id, request.versionId, request.userEdits
+    )
+
+
+@router.get("/{job_id}/mom/versions", response_model=MomVersionsResponse)
+def get_mom_versions(job_id: str, user: AuthUser = Depends(get_current_user)) -> MomVersionsResponse:
+    return job_service.get_mom_versions(job_id, user.user_id)
+
+
+@router.get("/{job_id}/mom/versions/{version_id}", response_model=MomResponse)
+def get_mom_version(job_id: str, version_id: str, user: AuthUser = Depends(get_current_user)) -> MomResponse:
+    return job_service.get_mom_version(job_id, version_id, user.user_id)
 
 
 @router.post("/{job_id}/mom/format", response_model=MomResponse)

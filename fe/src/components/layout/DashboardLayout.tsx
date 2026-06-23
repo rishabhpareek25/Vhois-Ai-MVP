@@ -6,7 +6,11 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { BrandMark } from "../BrandMark";
 import { AppSidebar } from "./AppSidebar";
 import { MobileSidebarDrawer } from "./MobileSidebarDrawer";
-import { viewToSidebarRoute, type SidebarRoute } from "./sidebarTypes";
+import { useFeatureAccess } from "../../context/FeatureAccessContext";
+import { getSidebarNav, viewToSidebarRoute, type SidebarRoute } from "./sidebarTypes";
+import { ActiveCaptureBanner } from "../capture/ActiveCaptureBanner";
+import { useCaptureSessionOptional } from "../../context/CaptureSessionContext";
+import { useLiveStreamActivityOptional } from "../../context/LiveStreamActivityContext";
 
 type Props = {
   view: AppView;
@@ -24,6 +28,10 @@ export function DashboardLayout({ view, onNavigate, children }: Props) {
   const [collapsed, setCollapsed] = useLocalStorage("vhois-sidebar-collapsed", false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
+  const { liveStream } = useFeatureAccess();
+  const captureSession = useCaptureSessionOptional();
+  const liveActivity = useLiveStreamActivityOptional();
+  const navItems = getSidebarNav(liveStream.enabled);
   const activeRoute = viewToSidebarRoute(view);
   const showSignOut = Boolean(config?.enabled);
 
@@ -44,6 +52,7 @@ export function DashboardLayout({ view, onNavigate, children }: Props) {
           <AppSidebar
             collapsed={collapsed}
             activeRoute={activeRoute}
+            navItems={navItems}
             userEmail={user?.email}
             showSignOut={showSignOut}
             onNavigate={handleNav}
@@ -86,6 +95,7 @@ export function DashboardLayout({ view, onNavigate, children }: Props) {
             <MobileSidebarDrawer
               open={drawerOpen}
               activeRoute={activeRoute}
+              navItems={navItems}
               userEmail={user?.email}
               showSignOut={showSignOut}
               onNavigate={handleNav}
@@ -96,6 +106,16 @@ export function DashboardLayout({ view, onNavigate, children }: Props) {
         )}
 
         <main className={`dash-main ${mobile ? "dash-main-mobile" : ""}${mobile && view === "detail" ? " dash-main-detail" : ""}`}>
+          {captureSession && liveActivity && (
+            <ActiveCaptureBanner
+              capture={captureSession.activity}
+              liveStream={liveActivity.activity}
+              onOpenCapture={captureSession.goToCapture}
+              onOpenLiveStream={liveActivity.goToLiveStream}
+              onStopCapture={captureSession.cancelActiveWork}
+              onStopLiveStream={liveActivity.stopStreaming}
+            />
+          )}
           {children}
         </main>
       </div>

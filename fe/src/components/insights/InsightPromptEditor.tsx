@@ -20,6 +20,8 @@ type Props = {
   onIncludeRisk: (v: boolean) => void;
   onChipSelect: (id: string, prompt: string) => void;
   onGenerateCustom: () => void;
+  customGenerating?: boolean;
+  customActionLabel: string;
   onToggleCollapse?: () => void;
 };
 
@@ -41,6 +43,8 @@ export function InsightPromptEditor({
   onIncludeRisk,
   onChipSelect,
   onGenerateCustom,
+  customGenerating,
+  customActionLabel,
   onToggleCollapse,
 }: Props) {
   return (
@@ -112,8 +116,13 @@ export function InsightPromptEditor({
           </>
         )}
         <div className="ins-prompt-footer">
-          <button type="button" className="ins-btn-primary" disabled={generating} onClick={onGenerateCustom}>
-            {generating ? "Generating…" : "Generate Custom Insight"}
+          <button
+            type="button"
+            className="ins-btn-primary"
+            disabled={generating || customGenerating}
+            onClick={onGenerateCustom}
+          >
+            {customGenerating ? "Generating…" : customActionLabel}
           </button>
         </div>
       </div>

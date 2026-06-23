@@ -91,6 +91,18 @@ export function getGenerateButtonLabel(key: MinutesTemplateKey): string {
   return `Generate ${getTemplate(key).label}`;
 }
 
+export function getMomActionLabel(
+  templateKey: MinutesTemplateKey,
+  hasMinutes: boolean,
+  customPromptEnabled: boolean
+): string {
+  if (customPromptEnabled) {
+    return hasMinutes ? "Regenerate custom section" : "Generate custom section";
+  }
+  const label = getTemplate(templateKey).label;
+  return hasMinutes ? `Regenerate ${label}` : `Generate ${label}`;
+}
+
 export function buildGenerationPrompt(
   templateKey: MinutesTemplateKey,
   options: {

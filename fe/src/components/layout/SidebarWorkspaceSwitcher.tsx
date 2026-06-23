@@ -10,7 +10,7 @@ export function SidebarWorkspaceSwitcher({
   workspaceKind = "Workspace",
 }: Props) {
   return (
-    <div className="sidebar-workspace" title={collapsed ? workspaceName : undefined}>
+    <div className="sidebar-workspace">
       <button type="button" className="sidebar-workspace-btn" aria-label={`${workspaceKind}: ${workspaceName}`}>
         <span className="sidebar-workspace-icon" aria-hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">

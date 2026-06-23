@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vhois Full Body Bot</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      background: radial-gradient(circle at center, #0f172a 0%, #000000 100%);
+      height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+    }
+
+    .scene {
+      position: relative;
+      width: 600px;
+      height: 600px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Desk */
+    .desk {
+      position: absolute;
+      bottom: 120px;
+      width: 400px;
+      height: 10px;
+      background: linear-gradient(90deg, transparent, #38bdf8, transparent);
+      border-radius: 50%;
+      box-shadow: 0 -5px 20px rgba(56, 189, 248, 0.5);
+      z-index: 1;
+    }
+
+    /* Holographic Notepad */
+    .notepad {
+      position: absolute;
+      bottom: 130px;
+      left: 280px;
+      width: 160px;
+      height: 100px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 2px solid rgba(56, 189, 248, 0.4);
+      border-radius: 12px;
+      transform: perspective(600px) rotateX(40deg) rotateZ(-10deg);
+      box-shadow: 0 10px 30px rgba(56, 189, 248, 0.2);
+      z-index: 5;
+      overflow: hidden;
+      padding: 10px;
+      box-sizing: border-box;
+    }
+
+    /* Scribing Lines */
+    .code-line {
+      height: 6px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 3px;
+      margin-bottom: 8px;
+      position: relative;
+      overflow: hidden;
+    }
+    .code-line:nth-child(1) { width: 90%; }
+    .code-line:nth-child(2) { width: 70%; }
+    .code-line:nth-child(3) { width: 85%; }
+    .code-line:nth-child(4) { width: 50%; }
+
+    .code-line::after {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; bottom: 0;
+      width: 100%;
+      background: #38bdf8;
+      transform: translateX(-100%);
+      animation: writeProgress 10s infinite linear;
+    }
+    .code-line:nth-child(2)::after { animation-delay: 0.5s; }
+    .code-line:nth-child(3)::after { animation-delay: 1.0s; }
+    .code-line:nth-child(4)::after { animation-delay: 1.5s; }
+
+    /* The Robot Container */
+    .robot {
+      position: absolute;
+      bottom: 130px;
+      left: 140px;
+      width: 200px;
+      height: 300px;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    /* Legs sitting cross-legged or draped */
+    .legs {
+      position: absolute;
+      bottom: 0px;
+      width: 120px;
+      height: 40px;
+      background: linear-gradient(145deg, #1e293b, #0f172a);
+      border-radius: 20px;
+      border: 3px solid #334155;
+      z-index: 11;
+    }
+
+    /* Torso */
+    .torso {
+      position: absolute;
+      bottom: 30px;
+      width: 100px;
+      height: 120px;
+      background: linear-gradient(145deg, #e2e8f0, #94a3b8);
+      border-radius: 40px 40px 30px 30px;
+      box-shadow: inset -5px -5px 15px rgba(0,0,0,0.3);
+      z-index: 12;
+      animation: torsoBreathe 10s infinite;
+    }
+
+    /* Head Container */
+    .head-container {
+      position: absolute;
+      bottom: 160px;
+      width: 140px;
+      height: 110px;
+      z-index: 15;
+      animation: headCycle 10s infinite;
+      transform-origin: bottom center;
+    }
+
+    /* The actual head */
+    .head {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(145deg, #f8fafc, #cbd5e1);
+      border-radius: 50px 50px 40px 40px;
+      box-shadow: inset -5px -5px 15px rgba(0,0,0,0.2), 0 10px 20px rgba(0,0,0,0.5);
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    /* Ears */
+    .ear {
+      position: absolute;
+      top: 30px;
+      width: 15px;
+      height: 40px;
+      background: #475569;
+      border-radius: 8px;
+      z-index: -1;
+      transition: all 0.3s;
+    }
+    .ear.left {
+      left: -10px;
+    }
+    .ear.right {
+      right: -10px;
+      animation: rightEarListen 10s infinite;
+      transform-origin: bottom center;
+    }
+
+    /* Face Screen */
+    .face {
+      width: 100px;
+      height: 60px;
+      background: #000;
+      border-radius: 20px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 15px;
+      box-shadow: inset 0 0 20px rgba(56, 189, 248, 0.2);
+    }
+
+    /* Eyes */
+    .eye {
+      width: 22px;
+      height: 28px;
+      background: #38bdf8;
+      border-radius: 50%;
+      box-shadow: 0 0 15px #38bdf8;
+      position: relative;
+      animation: eyesCycle 10s infinite;
+    }
+    .eye::after {
+      content: '';
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 8px;
+      height: 8px;
+      background: #fff;
+      border-radius: 50%;
+    }
+
+    /* The Writing Arm */
+    .arm-right {
+      position: absolute;
+      bottom: 80px;
+      left: 100px;
+      width: 140px;
+      height: 20px;
+      background: #cbd5e1;
+      border-radius: 10px;
+      transform-origin: left center;
+      z-index: 14;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      animation: armCycle 10s infinite;
+    }
+
+    /* Hand / Stylus */
+    .hand {
+      width: 24px;
+      height: 24px;
+      background: #94a3b8;
+      border-radius: 50%;
+      position: relative;
+    }
+    .stylus {
+      position: absolute;
+      bottom: -40px;
+      left: 8px;
+      width: 8px;
+      height: 60px;
+      background: #fff;
+      border-radius: 4px;
+      transform: rotate(20deg);
+      box-shadow: 0 0 10px rgba(255,255,255,0.8);
+    }
+    .stylus::after {
+      content: '';
+      position: absolute;
+      bottom: -2px;
+      left: 2px;
+      width: 4px;
+      height: 6px;
+      background: #38bdf8;
+      border-radius: 2px;
+      box-shadow: 0 0 10px #38bdf8;
+    }
+
+    /* Status Text */
+    .status-text {
+      position: absolute;
+      bottom: 40px;
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: #fff;
+      text-transform: uppercase;
+      letter-spacing: 4px;
+      text-shadow: 0 0 20px rgba(56, 189, 248, 0.5);
+      animation: pulseOpacity 2s infinite;
+    }
+
+    /* 
+      --- COMPLEX KEYFRAMES FOR THE 10-SECOND CYCLE ---
+      0% - 35%: Writing
+      35% - 40%: Transition to listening
+      40% - 55%: Listening carefully (ear up, head tilted, eyes big)
+      55% - 60%: Transition to writing
+      60% - 90%: Writing
+      90% - 100%: Listening briefly
+    */
+
+    @keyframes headCycle {
+      /* Writing phase (bobbing slightly) */
+      0%, 10%, 20%, 30% { transform: rotate(5deg) translateY(0px); }
+      5%, 15%, 25%, 35% { transform: rotate(8deg) translateY(5px); }
+      
+      /* Listening phase (pops up, tilts back slightly) */
+      38%, 52% { transform: rotate(-5deg) translateY(-10px); }
+      
+      /* Writing phase */
+      60%, 70%, 80% { transform: rotate(5deg) translateY(0px); }
+      65%, 75%, 85% { transform: rotate(8deg) translateY(5px); }
+      
+      /* Listening phase */
+      92%, 100% { transform: rotate(-5deg) translateY(-10px); }
+    }
+
+    @keyframes eyesCycle {
+      /* Normal blinking while writing */
+      0%, 18%, 22%, 35% { transform: scaleY(1); height: 28px; }
+      20% { transform: scaleY(0.1); }
+      
+      /* Wide eyes while listening */
+      38%, 52% { transform: scaleY(1.2); height: 34px; border-radius: 40%; }
+      
+      /* Normal blinking */
+      60%, 78%, 82%, 90% { transform: scaleY(1); height: 28px; }
+      80% { transform: scaleY(0.1); }
+      
+      /* Wide eyes */
+      92%, 100% { transform: scaleY(1.2); height: 34px; border-radius: 40%; }
+    }
+
+    @keyframes rightEarListen {
+      /* Ear down */
+      0%, 35% { transform: translateY(0) scaleY(1); background: #475569; box-shadow: none; }
+      
+      /* Ear up and glowing */
+      38%, 52% { transform: translateY(-20px) scaleY(1.5); background: #38bdf8; box-shadow: 0 0 20px #38bdf8; }
+      
+      /* Ear down */
+      55%, 90% { transform: translateY(0) scaleY(1); background: #475569; box-shadow: none; }
+      
+      /* Ear up */
+      92%, 100% { transform: translateY(-20px) scaleY(1.5); background: #38bdf8; box-shadow: 0 0 20px #38bdf8; }
+    }
+
+    @keyframes armCycle {
+      /* Scribing fast */
+      0% { transform: rotate(10deg); }
+      5% { transform: rotate(25deg); }
+      10% { transform: rotate(5deg); }
+      15% { transform: rotate(20deg); }
+      20% { transform: rotate(0deg); }
+      25% { transform: rotate(15deg); }
+      30% { transform: rotate(5deg); }
+      35% { transform: rotate(25deg); }
+      
+      /* Pause to listen (arm lifted off pad) */
+      38%, 52% { transform: rotate(-10deg); }
+      
+      /* Scribing fast */
+      60% { transform: rotate(10deg); }
+      65% { transform: rotate(25deg); }
+      70% { transform: rotate(5deg); }
+      75% { transform: rotate(20deg); }
+      80% { transform: rotate(0deg); }
+      85% { transform: rotate(15deg); }
+      90% { transform: rotate(25deg); }
+      
+      /* Pause */
+      92%, 100% { transform: rotate(-10deg); }
+    }
+
+    @keyframes torsoBreathe {
+      0%, 35% { transform: scaleY(1); }
+      38%, 52% { transform: scaleY(1.05) translateY(-5px); } /* Sits up straighter to listen */
+      60%, 90% { transform: scaleY(1); }
+      92%, 100% { transform: scaleY(1.05) translateY(-5px); }
+    }
+
+    @keyframes writeProgress {
+      0%, 35% { transform: translateX(-50%); }
+      38%, 55% { transform: translateX(-50%); } /* Stop progress while listening */
+      60%, 100% { transform: translateX(0%); }
+    }
+
+    @keyframes pulseOpacity {
+      0%, 100% { opacity: 0.6; }
+      50% { opacity: 1; }
+    }
+
+  </style>
+</head>
+<body>
+  <div class="scene">
+    
+    <!-- Holographic Desk Line -->
+    <div class="desk"></div>
+
+    <!-- Holographic Notepad -->
+    <div class="notepad">
+      <div class="code-line"></div>
+      <div class="code-line"></div>
+      <div class="code-line"></div>
+      <div class="code-line"></div>
+    </div>
+
+    <!-- The Full Body Robot -->
+    <div class="robot">
+      <!-- Head -->
+      <div class="head-container">
+        <div class="ear left"></div>
+        <div class="ear right"></div>
+        <div class="head">
+          <div class="face">
+            <div class="eye"></div>
+            <div class="eye"></div>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Torso -->
+      <div class="torso"></div>
+      
+      <!-- Legs sitting -->
+      <div class="legs"></div>
+
+      <!-- Writing Arm -->
+      <div class="arm-right">
+        <div class="hand">
+          <div class="stylus"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Status Text -->
+    <div class="status-text">Vhois AI</div>
+
+  </div>
+</body>
+</html>

@@ -27,6 +27,11 @@ export function buildMinutesMarkdown(minutes: GeneratedMinutes): string {
   if (minutes.whatsappSummary) lines.push("## WhatsApp Summary", minutes.whatsappSummary, "");
   if (minutes.emailDraft) lines.push("## Email Draft", minutes.emailDraft, "");
   if (minutes.pressNote) lines.push("## Press Note", minutes.pressNote, "");
+  for (const section of minutes.customSections) {
+    lines.push(`## ${section.title}`, "");
+    if (section.prompt) lines.push(`*Prompt: ${section.prompt}*`, "");
+    lines.push(section.content, "");
+  }
   return lines.join("\n");
 }
 

@@ -1,9 +1,27 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#09090b" />
+    <meta name="theme-color" content="#F0F3F8" />
+    <script>
+      try {
+        var raw = localStorage.getItem('vhois-pref-theme');
+        if (raw) {
+          var t = JSON.parse(raw);
+          if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+        }
+        var fs = localStorage.getItem('vhois-pref-fontscale');
+        var size = fs ? JSON.parse(fs) : 14;
+        if (size === 14 || size === 16 || size === 18 || size === 20) {
+          document.documentElement.style.fontSize = size + 'px';
+        } else {
+          document.documentElement.style.fontSize = '14px';
+        }
+      } catch (e) {
+        document.documentElement.style.fontSize = '14px';
+      }
+    </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="icon" type="image/png" href="/favicon.png" />

@@ -22,7 +22,7 @@ export function InsightsRightSidebar({
   onResetFilters,
   onExport,
 }: Props) {
-  const score = insights?.overallCallScore ?? 82;
+  const score = insights?.overallCallScore;
   return (
     <aside className="ins-sidebar">
       <section className="ins-sidebar-panel">
@@ -85,7 +85,7 @@ export function InsightsRightSidebar({
         <ul className="ins-benchmark-list">
           <li><span>Avg. team call score</span><strong>74</strong></li>
           <li><span>Top quartile</span><strong>86</strong></li>
-          <li className="highlight"><span>This call</span><strong>{score}</strong></li>
+          <li className="highlight"><span>This call</span><strong>{score ?? "—"}</strong></li>
           <li><span>Agent rank</span><strong>12 / 57</strong></li>
         </ul>
       </section>

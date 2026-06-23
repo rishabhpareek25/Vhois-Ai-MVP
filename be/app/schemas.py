@@ -10,6 +10,47 @@ class SpeakerMode(str, Enum):
     range = "range"
 
 
+def validate_speaker_config(
+    speaker_mode: SpeakerMode,
+    num_speakers: Optional[int],
+    min_speakers: Optional[int],
+    max_speakers: Optional[int],
+) -> None:
+    if speaker_mode == SpeakerMode.exact:
+        if num_speakers is None:
+            raise ValueError("numSpeakers is required when speakerMode is exact")
+        if min_speakers is not None or max_speakers is not None:
+            raise ValueError(
+                "minSpeakers and maxSpeakers must not be set when speakerMode is exact"
+            )
+    elif speaker_mode == SpeakerMode.range:
+        if min_speakers is None or max_speakers is None:
+            raise ValueError(
+                "minSpeakers and maxSpeakers are required when speakerMode is range"
+            )
+        if max_speakers < min_speakers:
+            raise ValueError("maxSpeakers must be greater than or equal to minSpeakers")
+        if num_speakers is not None:
+            raise ValueError("numSpeakers must not be set when speakerMode is range")
+
+
+def speaker_fields_for_job(
+    speaker_mode: SpeakerMode,
+    num_speakers: Optional[int] = None,
+    min_speakers: Optional[int] = None,
+    max_speakers: Optional[int] = None,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {"speakerMode": speaker_mode.value}
+    if speaker_mode == SpeakerMode.exact and num_speakers is not None:
+        fields["numSpeakers"] = num_speakers
+    elif speaker_mode == SpeakerMode.range:
+        if min_speakers is not None:
+            fields["minSpeakers"] = min_speakers
+        if max_speakers is not None:
+            fields["maxSpeakers"] = max_speakers
+    return fields
+
+
 class UploadUrlRequest(BaseModel):
     fileName: str
     contentType: str
@@ -21,23 +62,32 @@ class UploadUrlRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_speaker_fields(self) -> "UploadUrlRequest":
-        if self.speakerMode == SpeakerMode.exact:
-            if self.numSpeakers is None:
-                raise ValueError("numSpeakers is required when speakerMode is exact")
-            if self.minSpeakers is not None or self.maxSpeakers is not None:
-                raise ValueError(
-                    "minSpeakers and maxSpeakers must not be set when speakerMode is exact"
-                )
-        elif self.speakerMode == SpeakerMode.range:
-            if self.minSpeakers is None or self.maxSpeakers is None:
-                raise ValueError(
-                    "minSpeakers and maxSpeakers are required when speakerMode is range"
-                )
-            if self.maxSpeakers < self.minSpeakers:
-                raise ValueError("maxSpeakers must be greater than or equal to minSpeakers")
-            if self.numSpeakers is not None:
-                raise ValueError("numSpeakers must not be set when speakerMode is range")
+        validate_speaker_config(
+            self.speakerMode, self.numSpeakers, self.minSpeakers, self.maxSpeakers
+        )
         return self
+
+
+class BotJoinRequest(BaseModel):
+    meetUrl: str
+    language: str
+    speakerMode: SpeakerMode = SpeakerMode.auto
+    numSpeakers: Optional[int] = None
+    minSpeakers: Optional[int] = None
+    maxSpeakers: Optional[int] = None
+
+    @model_validator(mode="after")
+    def validate_speaker_fields(self) -> "BotJoinRequest":
+        validate_speaker_config(
+            self.speakerMode, self.numSpeakers, self.minSpeakers, self.maxSpeakers
+        )
+        return self
+
+
+class BotJoinResponse(BaseModel):
+    jobId: str
+    botId: str
+    message: str
 
 
 class UploadUrlResponse(BaseModel):
@@ -45,6 +95,20 @@ class UploadUrlResponse(BaseModel):
     uploadUrl: str
     s3Key: str
     expiresIn: int = 600
+
+
+class ImportLiveRequest(BaseModel):
+    fileName: str
+    language: str
+    transcript: list[dict[str, Any]]
+
+
+class ImportLiveResponse(BaseModel):
+    jobId: str
+    uploadUrl: str
+    audioS3Key: str
+    transcriptS3Key: str
+
 
 
 class StartJobResponse(BaseModel):
@@ -102,13 +166,52 @@ class SpeakerMapResponse(BaseModel):
     speakerMap: dict[str, str]
 
 
+class TranscriptSegmentUpdate(BaseModel):
+    start: float
+    end: float
+    speaker: str
+    text: str
+
+
+class TranscriptUpdateRequest(BaseModel):
+    speakerMap: dict[str, str] | None = None
+    segments: list[TranscriptSegmentUpdate] | None = None
+
+
+class TranscriptUpdateResponse(BaseModel):
+    jobId: str
+    speakerMap: dict[str, str]
+    savedAt: str
+
+
 class MomGenerateRequest(BaseModel):
+    templateKey: str = "formal_mom"
+    tone: str = "professional"
+    audience: str = "internal"
+    length: str = "standard"
+    promptFormat: str = "structured"
+    customPrompt: Optional[str] = None
+    outputFormat: str = "structured_minutes"
     includeSummary: bool = True
     includeActionItems: bool = True
     includeDecisions: bool = True
     includeRisks: bool = True
     includeSpeakerInsights: bool = True
     includeMeetingInsights: bool = True
+    includeNamedSpeakers: bool = True
+
+
+class MomVersionMetadata(BaseModel):
+    id: str
+    version: str
+    createdAt: str
+    templateKey: str
+    outputFormat: str
+
+
+class MomVersionsResponse(BaseModel):
+    jobId: str
+    versions: list[MomVersionMetadata]
 
 
 class MomFormatRequest(BaseModel):
@@ -158,21 +261,21 @@ class SpeakerInsight(BaseModel):
 
 class TalkBalance(BaseModel):
     speaker: str
-    share_pct: int = 0
+    share_pct: float = 0.0
 
 
 class ResponseAnalysis(BaseModel):
-    positive_pct: int = 0
-    negative_pct: int = 0
-    neutral_pct: int = 0
+    positive_pct: float = 0.0
+    negative_pct: float = 0.0
+    neutral_pct: float = 0.0
     summary: str = ""
 
 
 class MeetingInsights(BaseModel):
     overall_sentiment: Literal["positive", "neutral", "negative", "mixed"] = "neutral"
-    engagement_score: int = 0
-    decision_count: int = 0
-    action_count: int = 0
+    engagement_score: float = 0.0
+    decision_count: float = 0.0
+    action_count: float = 0.0
     risk_level: Literal["low", "medium", "high"] = "low"
     behavioral_insights: list[str] = Field(default_factory=list)
     response_analysis: ResponseAnalysis = Field(default_factory=ResponseAnalysis)
@@ -272,6 +375,55 @@ class CallInsightsGenerateRequest(BaseModel):
     includeRiskEvents: bool = True
 
 
+class UserEditItem(BaseModel):
+    id: str
+    text: str
+    createdAt: str = ""
+
+
+class UserProseNote(BaseModel):
+    note: str = ""
+
+
+class UserActionItemEdit(BaseModel):
+    id: str
+    task: str
+    owner: str = ""
+    deadline: Optional[str] = None
+    priority: Literal["low", "medium", "high"] = "medium"
+    source: Literal["user"] = "user"
+
+
+class InsightsUserEdits(BaseModel):
+    keyInsights: list[UserEditItem] = Field(default_factory=list)
+    coachingOpportunities: list[UserEditItem] = Field(default_factory=list)
+    nextBestActions: list[UserEditItem] = Field(default_factory=list)
+    managerSummary: Optional[UserProseNote] = None
+
+
+class MomUserEdits(BaseModel):
+    summary: Optional[UserProseNote] = None
+    key_discussion_points: list[UserEditItem] = Field(default_factory=list)
+    decisions: list[UserEditItem] = Field(default_factory=list)
+    risks_or_blockers: list[UserEditItem] = Field(default_factory=list)
+    action_items: list[UserActionItemEdit] = Field(default_factory=list)
+    whatsapp_summary: Optional[UserProseNote] = None
+    email_draft: Optional[UserProseNote] = None
+    press_note: Optional[UserProseNote] = None
+    insights: Optional[InsightsUserEdits] = None
+
+
+class MomUpdateRequest(BaseModel):
+    versionId: Optional[str] = None
+    userEdits: MomUserEdits
+
+
+class MomUpdateResponse(BaseModel):
+    jobId: str
+    mom: "MomContent"
+    savedAt: str
+
+
 class MomContent(BaseModel):
     title: str = ""
     summary: str = ""
@@ -287,12 +439,14 @@ class MomContent(BaseModel):
     custom_content: list[CustomContentItem] = Field(default_factory=list)
     custom_insights: list[CustomInsightItem] = Field(default_factory=list)
     call_insights: Optional[CallInsightsData] = None
+    user_edits: Optional[MomUserEdits] = None
 
 
 class MomResponse(BaseModel):
     jobId: str
     status: str
     mom: MomContent
+    versionMeta: Optional[dict[str, Any]] = None
 
 
 class JobListItem(BaseModel):

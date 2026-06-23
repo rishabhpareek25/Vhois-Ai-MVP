@@ -1,8 +1,13 @@
 import { useMemo, useState } from "react";
 import { FormattedText } from "../FormattedText";
 import { IconCheck } from "../icons/Icons";
+import { EditableBulletList } from "../shared/EditableBulletList";
+import { EditableProseNote } from "../shared/EditableProseNote";
+import { EditableUserActionItems } from "../shared/EditableUserActionItems";
 import type { GeneratedMinutes } from "../../types/minutes";
-import { formatRelativeTime } from "../../utils/minutesExport";
+import type { MomUserEdits } from "../../types/userEdits";
+import { mergeMinutesWithUserEdits } from "../../utils/userEditsUtils";
+import { formatRelativeTime, buildMinutesMarkdown } from "../../utils/minutesExport";
 import { ActionItemsTable } from "./ActionItemsTable";
 import { GeneratedMinutesSectionCard } from "./GeneratedMinutesSectionCard";
 
@@ -10,6 +15,9 @@ type FormatKey = "whatsapp" | "email" | "press";
 
 type Props = {
   minutes: GeneratedMinutes | null;
+  userEdits: MomUserEdits;
+  onUserEditsChange: (patch: Partial<MomUserEdits>) => void;
+  editsDisabled?: boolean;
   generating: boolean;
   formatGenerating: FormatKey | null;
   error: string | null;
@@ -40,6 +48,9 @@ function hasText(v?: string | null): boolean {
 
 export function GeneratedMinutesPanel({
   minutes,
+  userEdits,
+  onUserEditsChange,
+  editsDisabled,
   generating,
   formatGenerating,
   error,
@@ -61,8 +72,17 @@ export function GeneratedMinutesPanel({
     [minutes]
   );
 
+  const exportMinutes = useMemo(
+    () => (minutes ? mergeMinutesWithUserEdits(minutes, userEdits) : null),
+    [minutes, userEdits]
+  );
+
   const handleCopy = () => {
-    onCopy();
+    if (exportMinutes) {
+      void navigator.clipboard.writeText(buildMinutesMarkdown(exportMinutes));
+    } else {
+      onCopy();
+    }
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
   };
@@ -84,8 +104,40 @@ export function GeneratedMinutesPanel({
     minutes.risksAndFollowUps.length > 0 ||
     hasText(minutes.whatsappSummary) ||
     hasText(minutes.emailDraft) ||
-    hasText(minutes.pressNote)
+    hasText(minutes.pressNote) ||
+    minutes.customSections.length > 0
   );
+
+  const hasUserContent = Boolean(
+    userEdits.summary?.note?.trim() ||
+    userEdits.key_discussion_points?.length ||
+    userEdits.decisions?.length ||
+    userEdits.risks_or_blockers?.length ||
+    userEdits.action_items?.length ||
+    userEdits.whatsapp_summary?.note?.trim() ||
+    userEdits.email_draft?.note?.trim() ||
+    userEdits.press_note?.note?.trim()
+  );
+
+  const sectionCount = useMemo(() => {
+    if (!minutes) return 0;
+    let n = 0;
+    if (hasText(minutes.summary)) n++;
+    if (minutes.keyDiscussionPoints.length > 0) n++;
+    if (minutes.decisions.length > 0) n++;
+    if (minutes.actionItems.length > 0) n++;
+    if (minutes.risksAndFollowUps.length > 0) n++;
+    if (hasText(minutes.whatsappSummary)) n++;
+    if (hasText(minutes.emailDraft)) n++;
+    if (hasText(minutes.pressNote)) n++;
+    return n;
+  }, [minutes]);
+
+  const showSummarySection = hasText(minutes?.summary) || userEdits.summary?.note !== undefined || !hasCoreContent;
+  const showKeyPoints = (minutes?.keyDiscussionPoints.length ?? 0) > 0 || true;
+  const showDecisions = (minutes?.decisions.length ?? 0) > 0 || true;
+  const showActions = (minutes?.actionItems.length ?? 0) > 0 || true;
+  const showRisks = (minutes?.risksAndFollowUps.length ?? 0) > 0 || true;
 
   return (
     <section className="mom-output-panel">
@@ -101,9 +153,6 @@ export function GeneratedMinutesPanel({
         </div>
         {minutes && !generating && (
           <div className="mom-output-actions">
-            <button type="button" className="mom-output-act mom-output-act-primary" onClick={onRegenerate}>
-              Regenerate
-            </button>
             <button type="button" className="mom-output-act" onClick={handleCopy}>
               {copied ? <><IconCheck size={12} /> Copied</> : "Copy"}
             </button>
@@ -162,67 +211,133 @@ export function GeneratedMinutesPanel({
 
       {!generating && minutes && (
         <>
-          {!hasCoreContent && (
+          {!hasCoreContent && !hasUserContent && (
             <div className="mom-empty-card compact">
               <p>No structured sections returned. Try regenerating with a different template or custom prompt.</p>
-              <button type="button" className="mom-hero-generate-btn" onClick={onRegenerate}>Regenerate</button>
+              <button type="button" className="mom-hero-generate-btn" onClick={onRegenerate}>{generateLabel}</button>
             </div>
           )}
 
           <div className={`mom-output-stack ${mobile ? "mobile" : ""}`}>
-            {hasText(minutes.summary) && (
+            {showSummarySection && (
               <GeneratedMinutesSectionCard title="Summary" number={1}>
-                <FormattedText text={minutes.summary} />
+                {hasText(minutes.summary) && <FormattedText text={minutes.summary} />}
+                <EditableProseNote
+                  note={userEdits.summary}
+                  disabled={editsDisabled}
+                  onChange={(summary) => onUserEditsChange({ summary })}
+                />
               </GeneratedMinutesSectionCard>
             )}
 
-            {minutes.keyDiscussionPoints.length > 0 && (
+            {showKeyPoints && (
               <GeneratedMinutesSectionCard title="Key Discussion Points" number={2}>
-                <ul className="mom-bullet-list">
-                  {minutes.keyDiscussionPoints.map((p, i) => <li key={i}>{p}</li>)}
-                </ul>
+                {minutes.keyDiscussionPoints.length > 0 && (
+                  <ul className="mom-bullet-list">
+                    {minutes.keyDiscussionPoints.map((p, i) => <li key={i}>{p}</li>)}
+                  </ul>
+                )}
+                <EditableBulletList
+                  items={userEdits.key_discussion_points ?? []}
+                  disabled={editsDisabled}
+                  onChange={(key_discussion_points) => onUserEditsChange({ key_discussion_points })}
+                />
               </GeneratedMinutesSectionCard>
             )}
 
-            {minutes.decisions.length > 0 && (
+            {showDecisions && (
               <GeneratedMinutesSectionCard title="Decisions Made" number={3}>
-                <ul className="mom-bullet-list">
-                  {minutes.decisions.map((p, i) => <li key={i}>{p}</li>)}
-                </ul>
+                {minutes.decisions.length > 0 && (
+                  <ul className="mom-bullet-list">
+                    {minutes.decisions.map((p, i) => <li key={i}>{p}</li>)}
+                  </ul>
+                )}
+                <EditableBulletList
+                  items={userEdits.decisions ?? []}
+                  disabled={editsDisabled}
+                  onChange={(decisions) => onUserEditsChange({ decisions })}
+                />
               </GeneratedMinutesSectionCard>
             )}
 
-            {minutes.actionItems.length > 0 && (
+            {showActions && (
               <GeneratedMinutesSectionCard title="Action Items" number={4}>
-                <ActionItemsTable items={minutes.actionItems} mobile={mobile} />
+                {minutes.actionItems.filter((a) => !a.isUserAdded).length > 0 && (
+                  <ActionItemsTable items={minutes.actionItems.filter((a) => !a.isUserAdded)} mobile={mobile} />
+                )}
+                <EditableUserActionItems
+                  items={userEdits.action_items ?? []}
+                  disabled={editsDisabled}
+                  onChange={(action_items) => onUserEditsChange({ action_items })}
+                />
               </GeneratedMinutesSectionCard>
             )}
 
-            {minutes.risksAndFollowUps.length > 0 && (
+            {showRisks && (
               <GeneratedMinutesSectionCard title="Risks / Follow-ups" number={5}>
-                <ul className="mom-bullet-list">
-                  {minutes.risksAndFollowUps.map((p, i) => <li key={i}>{p}</li>)}
-                </ul>
+                {minutes.risksAndFollowUps.length > 0 && (
+                  <ul className="mom-bullet-list">
+                    {minutes.risksAndFollowUps.map((p, i) => <li key={i}>{p}</li>)}
+                  </ul>
+                )}
+                <EditableBulletList
+                  items={userEdits.risks_or_blockers ?? []}
+                  disabled={editsDisabled}
+                  placeholder="Add a risk or follow-up…"
+                  onChange={(risks_or_blockers) => onUserEditsChange({ risks_or_blockers })}
+                />
               </GeneratedMinutesSectionCard>
             )}
 
-            {hasText(minutes.whatsappSummary) && (
+            {(hasText(minutes.whatsappSummary) || userEdits.whatsapp_summary?.note) && (
               <GeneratedMinutesSectionCard title="WhatsApp Summary" number={6}>
-                <FormattedText text={minutes.whatsappSummary!} />
+                {hasText(minutes.whatsappSummary) && <FormattedText text={minutes.whatsappSummary!} />}
+                <EditableProseNote
+                  note={userEdits.whatsapp_summary}
+                  disabled={editsDisabled}
+                  onChange={(whatsapp_summary) => onUserEditsChange({ whatsapp_summary })}
+                />
               </GeneratedMinutesSectionCard>
             )}
 
-            {hasText(minutes.emailDraft) && (
+            {(hasText(minutes.emailDraft) || userEdits.email_draft?.note) && (
               <GeneratedMinutesSectionCard title="Email Draft" number={7}>
-                <FormattedText text={minutes.emailDraft!} />
+                {hasText(minutes.emailDraft) && <FormattedText text={minutes.emailDraft!} />}
+                <EditableProseNote
+                  note={userEdits.email_draft}
+                  disabled={editsDisabled}
+                  onChange={(email_draft) => onUserEditsChange({ email_draft })}
+                />
               </GeneratedMinutesSectionCard>
             )}
 
-            {hasText(minutes.pressNote) && (
+            {(hasText(minutes.pressNote) || userEdits.press_note?.note) && (
               <GeneratedMinutesSectionCard title="Press Note" number={8}>
-                <FormattedText text={minutes.pressNote!} />
+                {hasText(minutes.pressNote) && <FormattedText text={minutes.pressNote!} />}
+                <EditableProseNote
+                  note={userEdits.press_note}
+                  disabled={editsDisabled}
+                  onChange={(press_note) => onUserEditsChange({ press_note })}
+                />
               </GeneratedMinutesSectionCard>
             )}
+
+            {minutes.customSections.map((section, idx) => (
+              <GeneratedMinutesSectionCard
+                key={section.id}
+                title={section.title}
+                number={sectionCount + idx + 1}
+                className="mom-custom-section-card"
+              >
+                {section.prompt && (
+                  <p className="mom-custom-prompt-label">
+                    <span className="mom-custom-prompt-tag">Custom prompt</span>
+                    {section.prompt}
+                  </p>
+                )}
+                <FormattedText text={section.content} />
+              </GeneratedMinutesSectionCard>
+            ))}
           </div>
 
           {missingFormats.length > 0 && (

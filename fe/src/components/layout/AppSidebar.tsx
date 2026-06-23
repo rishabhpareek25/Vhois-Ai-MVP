@@ -2,11 +2,12 @@ import { BrandMark } from "../BrandMark";
 import { IconChevronLeft, IconChevronRight } from "../icons/Icons";
 import { SidebarAccountBlock } from "./SidebarAccountBlock";
 import { SidebarNavItem } from "./SidebarNavItem";
-import { SIDEBAR_NAV, type SidebarRoute } from "./sidebarTypes";
+import { SIDEBAR_NAV, type SidebarNavDef, type SidebarRoute } from "./sidebarTypes";
 
 type Props = {
   collapsed: boolean;
   activeRoute: SidebarRoute;
+  navItems?: SidebarNavDef[];
   userEmail?: string;
   showSignOut: boolean;
   onNavigate: (route: SidebarRoute) => void;
@@ -20,6 +21,7 @@ type Props = {
 export function AppSidebar({
   collapsed,
   activeRoute,
+  navItems = SIDEBAR_NAV,
   userEmail,
   showSignOut,
   onNavigate,
@@ -52,7 +54,7 @@ export function AppSidebar({
           title="Vhois.ai"
         >
           <span className="sidebar-brand-icon-wrap">
-            <BrandMark size={showLabels ? 32 : 28} className="sidebar-brand-mark" />
+            <BrandMark size={showLabels ? 32 : 24} className="sidebar-brand-mark" />
           </span>
           {showLabels && (
             <span className="sidebar-brand-text">
@@ -77,7 +79,7 @@ export function AppSidebar({
       <nav className="sidebar-nav" aria-label="Main navigation">
         {!showLabels && <span className="sidebar-section-label sr-only">Navigation</span>}
         {showLabels && <span className="sidebar-section-label">Navigation</span>}
-        {SIDEBAR_NAV.map((item) => (
+        {navItems.map((item) => (
           <SidebarNavItem
             key={item.id}
             item={item}
@@ -90,24 +92,27 @@ export function AppSidebar({
 
       <div className="sidebar-spacer" />
 
-      {!isDrawer && collapsed && (
-        <button
-          type="button"
-          className="sidebar-expand-control"
-          onClick={onToggleCollapse}
-          aria-label="Expand sidebar"
-          title="Expand sidebar"
-        >
-          <IconChevronRight size={14} />
-        </button>
-      )}
+      <div className="sidebar-footer">
+        {!isDrawer && collapsed && (
+          <button
+            type="button"
+            className="sidebar-expand-control"
+            onClick={onToggleCollapse}
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+          >
+            <IconChevronRight size={14} />
+          </button>
+        )}
 
-      <SidebarAccountBlock
-        collapsed={!showLabels}
-        email={userEmail}
-        showSignOut={showSignOut}
-        onSignOut={onSignOut}
-      />
+        <SidebarAccountBlock
+          collapsed={!showLabels}
+          email={userEmail}
+          showSignOut={showSignOut}
+          onSignOut={onSignOut}
+          onNavigate={() => handleNav("profile")}
+        />
+      </div>
     </aside>
   );
 }

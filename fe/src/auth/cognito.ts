@@ -8,6 +8,8 @@ export type AuthConfig = {
   redirectUri: string;
   logoutUri: string;
   scopes: string;
+  liveStreamApiKey?: string;
+  liveStreamUrl?: string;
 };
 
 export type AuthUser = { userId: string; email: string };
@@ -52,9 +54,64 @@ export function getAccessToken(): string | null {
   return getStoredTokens()?.access ?? null;
 }
 
+/** Milliseconds until access token expiry, or null if unknown. */
+export function msUntilAccessTokenExpiry(): number | null {
+  const token = getAccessToken();
+  if (!token) return null;
+  try {
+    const exp = decodeJwtPayload(token).exp;
+    if (typeof exp !== "number") return null;
+    return exp * 1000 - Date.now();
+  } catch {
+    return null;
+  }
+}
+
 export function clearTokens() {
   sessionStorage.removeItem(KEY);
   localStorage.removeItem(PKCE_KEY);
+}
+
+/**
+ * Wipes only the stored session tokens without touching the PKCE verifier.
+ * Use this when a session has gone stale but a PKCE exchange may still be
+ * in flight (i.e., the user is mid-login-flow).
+ */
+export function clearSessionOnly() {
+  sessionStorage.removeItem(KEY);
+}
+
+export function getRefreshToken(): string | null {
+  return getStoredTokens()?.refresh ?? null;
+}
+
+/**
+ * Silently refresh the access + id tokens using the stored refresh token.
+ * Updates sessionStorage in place and returns the new access token.
+ * Throws if the refresh token is missing or Cognito rejects it.
+ */
+export async function refreshTokens(): Promise<string> {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) throw new Error("No refresh token available");
+
+  const r = await fetch("/api/auth/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refreshToken }),
+  });
+  if (!r.ok) throw new Error("Token refresh failed");
+
+  const data = await r.json();
+  const existing = getStoredTokens();
+  const updated: Tokens = {
+    access: data.access_token,
+    id: data.id_token,
+    // Keep the existing refresh token — Cognito doesn't return a new one
+    refresh: existing?.refresh,
+    email: existing?.email,
+  };
+  sessionStorage.setItem(KEY, JSON.stringify(updated));
+  return data.access_token;
 }
 
 export async function login(cfg: AuthConfig) {
@@ -120,5 +177,10 @@ export async function fetchMe(): Promise<AuthUser> {
   const token = getAccessToken();
   const r = await fetch("/api/auth/me", { headers: { Authorization: `Bearer ${token}` } });
   if (!r.ok) throw new Error("Not authenticated");
-  return r.json();
+  const data = await r.json();
+  const stored = getStoredTokens();
+  if (stored?.email) {
+    data.email = stored.email;
+  }
+  return data;
 }

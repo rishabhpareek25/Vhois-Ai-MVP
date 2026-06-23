@@ -33,4 +33,11 @@ export type SegmentOverride = {
   text?: string;
 };
 
+/** Time range with audio but no speaker segment assigned yet. */
+export type UnassignedRange = {
+  id: string;
+  start: number;
+  end: number;
+};
+
 export type DetailTabKey = "transcript" | "mom" | "speakers" | "insights" | "raw";

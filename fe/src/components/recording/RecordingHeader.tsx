@@ -13,6 +13,8 @@ type Props = {
   isMobile?: boolean;
   onDelete: () => void;
   onExport?: () => void;
+  onRetry?: () => void;
+  retrying?: boolean;
   onBack?: () => void;
 };
 
@@ -27,6 +29,8 @@ export function RecordingHeader({
   isMobile,
   onDelete,
   onExport,
+  onRetry,
+  retrying,
   onBack,
 }: Props) {
   return (
@@ -49,6 +53,11 @@ export function RecordingHeader({
                   <span>Export</span>
                 </button>
               )}
+              {onRetry && (
+                <button type="button" className="rec-header-btn" disabled={retrying} onClick={onRetry} aria-label="Retry transcription">
+                  <span>{retrying ? "Retrying…" : "Retry"}</span>
+                </button>
+              )}
               <button type="button" className="rec-header-btn rec-header-btn-danger" onClick={onDelete} aria-label="Delete recording">
                 <IconTrash size={16} />
                 <span>Delete</span>
@@ -64,6 +73,11 @@ export function RecordingHeader({
                 {onExport && (
                   <button type="button" onClick={onExport}>
                     Export
+                  </button>
+                )}
+                {onRetry && (
+                  <button type="button" disabled={retrying} onClick={onRetry}>
+                    {retrying ? "Retrying…" : "Retry"}
                   </button>
                 )}
                 <button type="button" className="danger" onClick={onDelete}>

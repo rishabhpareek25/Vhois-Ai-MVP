@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  clearSessionOnly,
   clearTokens,
   fetchMe,
   getAccessToken,
@@ -8,11 +9,15 @@ import {
   loadAuthConfig,
   login,
   logout,
+  msUntilAccessTokenExpiry,
+  refreshTokens,
   signUp,
   type AuthConfig,
   type AuthUser,
 } from "./cognito";
-import { setAccessTokenGetter } from "../api/client";
+import { registerSessionExtendHandler, setCriticalWorkActive } from "./sessionExtendBridge";
+import { setAccessTokenGetter, setTokenRefresher } from "../api/client";
+import { SessionExtendModal } from "../components/auth/SessionExtendModal";
 
 type Ctx = {
   ready: boolean;
@@ -22,6 +27,7 @@ type Ctx = {
   signIn: () => void;
   signUp: () => void;
   signOut: () => void;
+  setCriticalWork: (active: boolean) => void;
 };
 
 const AuthContext = createContext<Ctx | null>(null);
@@ -31,11 +37,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [signingIn, setSigningIn] = useState(() =>
-    window.location.pathname.includes("/auth/callback") && new URLSearchParams(window.location.search).has("code")
+    new URLSearchParams(window.location.search).has("code")
   );
+  const [extendOpen, setExtendOpen] = useState(false);
+  const [extending, setExtending] = useState(false);
+  const criticalWorkRef = useRef(false);
+  const extendResolverRef = useRef<((ok: boolean) => void) | null>(null);
+
+  const promptExtend = useCallback((): Promise<boolean> => {
+    return new Promise((resolve) => {
+      extendResolverRef.current = resolve;
+      setExtendOpen(true);
+    });
+  }, []);
+
+  const finishExtend = useCallback((ok: boolean) => {
+    extendResolverRef.current?.(ok);
+    extendResolverRef.current = null;
+    if (ok) setExtendOpen(false);
+  }, []);
+
+  const handleExtend = useCallback(async () => {
+    setExtending(true);
+    try {
+      await refreshTokens();
+      finishExtend(true);
+    } catch {
+      finishExtend(false);
+    } finally {
+      setExtending(false);
+    }
+  }, [finishExtend]);
+
+  const setCriticalWork = useCallback((active: boolean) => {
+    criticalWorkRef.current = active;
+    setCriticalWorkActive(active);
+  }, []);
 
   useEffect(() => {
     setAccessTokenGetter(getAccessToken);
+    setTokenRefresher(async () => {
+      try {
+        return await refreshTokens();
+      } catch {
+        if (criticalWorkRef.current) {
+          const ok = await promptExtend();
+          if (ok) {
+            const token = getAccessToken();
+            if (token) return token;
+          }
+        }
+        clearTokens();
+        setUser(null);
+        throw new Error("Session expired — please sign in again.");
+      }
+    });
+    registerSessionExtendHandler(() => promptExtend());
+    return () => registerSessionExtendHandler(null);
+  }, [promptExtend]);
+
+  useEffect(() => {
     void (async () => {
       try {
         const cfg = await loadAuthConfig();
@@ -44,24 +105,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setUser({ userId: "demo", email: "demo@local" });
           return;
         }
+
+        const code = new URLSearchParams(window.location.search).get("code");
+        if (code) {
+          clearSessionOnly();
+          setSigningIn(true);
+          await handleAuthCallback(cfg);
+          setUser(await fetchMe());
+          return;
+        }
+
         if (getStoredTokens()) {
           setUser(await fetchMe());
           return;
         }
-        const code = new URLSearchParams(window.location.search).get("code");
-        if (code) {
-          setSigningIn(true);
-          await handleAuthCallback(cfg);
-          setUser(await fetchMe());
-        }
       } catch {
-        if (!getStoredTokens()) clearTokens();
+        clearTokens();
       } finally {
         setSigningIn(false);
         setReady(true);
       }
     })();
   }, []);
+
+  useEffect(() => {
+    if (!config?.enabled || !user) return;
+    const check = () => {
+      const ms = msUntilAccessTokenExpiry();
+      if (ms != null && ms > 0 && ms < 5 * 60 * 1000 && criticalWorkRef.current) {
+        setExtendOpen(true);
+      }
+    };
+    check();
+    const id = window.setInterval(check, 30_000);
+    return () => window.clearInterval(id);
+  }, [config, user]);
 
   const signIn = useCallback(() => { if (config) void login(config); }, [config]);
   const signUpFn = useCallback(() => { if (config) void signUp(config); }, [config]);
@@ -71,8 +149,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [config]);
 
   return (
-    <AuthContext.Provider value={{ ready, config, user, signingIn, signIn, signUp: signUpFn, signOut }}>
+    <AuthContext.Provider value={{ ready, config, user, signingIn, signIn, signUp: signUpFn, signOut, setCriticalWork }}>
       {children}
+      {extendOpen && config?.enabled && (
+        <SessionExtendModal
+          extending={extending}
+          onExtend={() => void handleExtend()}
+          onSignInLater={() => {
+            finishExtend(false);
+            setExtendOpen(false);
+            signOut();
+          }}
+        />
+      )}
     </AuthContext.Provider>
   );
 }

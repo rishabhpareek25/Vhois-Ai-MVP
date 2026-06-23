@@ -87,6 +87,7 @@ export interface MomContent {
   custom_content?: CustomContentItem[];
   custom_insights?: CustomInsightItem[];
   call_insights?: import("./types/insights").GeneratedInsights;
+  user_edits?: import("./types/userEdits").MomUserEdits;
 }
 
 export interface CustomContentItem {
@@ -117,6 +118,13 @@ export interface MomResponse {
   jobId: string;
   status: string;
   mom: MomContent;
+  versionMeta?: {
+    id: string;
+    version: string;
+    createdAt: string;
+    templateKey: string;
+    outputFormat: string;
+  };
 }
 
 export interface JobListItem {

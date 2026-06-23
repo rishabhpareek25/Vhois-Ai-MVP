@@ -1,60 +1,162 @@
 import type { EvidenceSnippet } from "../../types/insights";
 
-export function KeyInsightsCard({ items, loading }: { items: string[]; loading?: boolean }) {
+import type { UserEditItem } from "../../types/userEdits";
+import { EditableBulletList } from "../shared/EditableBulletList";
+import { EditableProseNote } from "../shared/EditableProseNote";
+import type { UserProseNote } from "../../types/userEdits";
+
+export function KeyInsightsCard({
+  items,
+  loading,
+  userItems,
+  onUserItemsChange,
+  editsDisabled,
+}: {
+  items: string[];
+  loading?: boolean;
+  userItems?: UserEditItem[];
+  onUserItemsChange?: (items: UserEditItem[]) => void;
+  editsDisabled?: boolean;
+}) {
   return (
     <article className="ins-panel-card">
       <h3 className="ins-panel-title"><span className="ins-panel-num">E.</span> Key Insights</h3>
       {loading ? (
         <div className="ins-skel-block" />
       ) : (
-        <ol className="ins-ranked-list">
-          {items.map((t, i) => (
-            <li key={i}><span className="ins-rank-icon" aria-hidden>◆</span>{t}</li>
-          ))}
-        </ol>
+        <>
+          {items.length > 0 && (
+            <ol className="ins-ranked-list">
+              {items.map((t, i) => (
+                <li key={i}><span className="ins-rank-icon" aria-hidden>◆</span>{t}</li>
+              ))}
+            </ol>
+          )}
+          {onUserItemsChange && (
+            <EditableBulletList
+              items={userItems ?? []}
+              disabled={editsDisabled}
+              placeholder="Add your insight…"
+              onChange={onUserItemsChange}
+            />
+          )}
+        </>
       )}
     </article>
   );
 }
 
-export function CoachingOpportunitiesCard({ items, loading }: { items: string[]; loading?: boolean }) {
+export function CoachingOpportunitiesCard({
+  items,
+  loading,
+  userItems,
+  onUserItemsChange,
+  editsDisabled,
+}: {
+  items: string[];
+  loading?: boolean;
+  userItems?: UserEditItem[];
+  onUserItemsChange?: (items: UserEditItem[]) => void;
+  editsDisabled?: boolean;
+}) {
   return (
     <article className="ins-panel-card">
       <h3 className="ins-panel-title"><span className="ins-panel-num">F.</span> Coaching Opportunities</h3>
       {loading ? (
         <div className="ins-skel-block" />
       ) : (
-        <ul className="ins-coaching-list">
-          {items.map((t, i) => (
-            <li key={i}><span aria-hidden>◎</span>{t}</li>
-          ))}
-        </ul>
+        <>
+          {items.length > 0 && (
+            <ul className="ins-coaching-list">
+              {items.map((t, i) => (
+                <li key={i}><span aria-hidden>◎</span>{t}</li>
+              ))}
+            </ul>
+          )}
+          {onUserItemsChange && (
+            <EditableBulletList
+              items={userItems ?? []}
+              disabled={editsDisabled}
+              placeholder="Add coaching note…"
+              onChange={onUserItemsChange}
+            />
+          )}
+        </>
       )}
     </article>
   );
 }
 
-export function ManagerSummaryCard({ text, loading }: { text: string; loading?: boolean }) {
+export function ManagerSummaryCard({
+  text,
+  loading,
+  userNote,
+  onUserNoteChange,
+  editsDisabled,
+}: {
+  text: string;
+  loading?: boolean;
+  userNote?: UserProseNote;
+  onUserNoteChange?: (note: UserProseNote | undefined) => void;
+  editsDisabled?: boolean;
+}) {
   return (
     <article className="ins-panel-card">
       <h3 className="ins-panel-title"><span className="ins-panel-num">I.</span> Manager Summary</h3>
-      {loading ? <div className="ins-skel-block tall" /> : <p className="ins-prose">{text}</p>}
+      {loading ? (
+        <div className="ins-skel-block tall" />
+      ) : (
+        <>
+          {text && <p className="ins-prose">{text}</p>}
+          {onUserNoteChange && (
+            <EditableProseNote
+              note={userNote}
+              disabled={editsDisabled}
+              onChange={onUserNoteChange}
+            />
+          )}
+        </>
+      )}
     </article>
   );
 }
 
-export function NextBestActionsCard({ items, loading }: { items: string[]; loading?: boolean }) {
+export function NextBestActionsCard({
+  items,
+  loading,
+  userItems,
+  onUserItemsChange,
+  editsDisabled,
+}: {
+  items: string[];
+  loading?: boolean;
+  userItems?: UserEditItem[];
+  onUserItemsChange?: (items: UserEditItem[]) => void;
+  editsDisabled?: boolean;
+}) {
   return (
     <article className="ins-panel-card ins-panel-fill">
       <h3 className="ins-panel-title"><span className="ins-panel-num">J.</span> Next Best Actions</h3>
       {loading ? (
         <div className="ins-skel-block" />
       ) : (
-        <ul className="ins-action-list">
-          {items.map((t, i) => (
-            <li key={i}><span className="ins-check" aria-hidden>□</span>{t}</li>
-          ))}
-        </ul>
+        <>
+          {items.length > 0 && (
+            <ul className="ins-action-list">
+              {items.map((t, i) => (
+                <li key={i}><span className="ins-check" aria-hidden>□</span>{t}</li>
+              ))}
+            </ul>
+          )}
+          {onUserItemsChange && (
+            <EditableBulletList
+              items={userItems ?? []}
+              disabled={editsDisabled}
+              placeholder="Add your action…"
+              onChange={onUserItemsChange}
+            />
+          )}
+        </>
       )}
     </article>
   );

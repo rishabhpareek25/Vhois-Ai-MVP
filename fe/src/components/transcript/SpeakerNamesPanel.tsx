@@ -20,6 +20,8 @@ type Props = {
   onSaveAll: () => void;
   onReset: (speakerId: string) => void;
   onFocusSpeaker: (speakerId: string | null) => void;
+  onAddSpeaker?: () => void;
+  onDeleteSpeaker?: (speakerId: string) => void;
 };
 
 export function SpeakerNamesPanel({
@@ -34,6 +36,8 @@ export function SpeakerNamesPanel({
   onSaveAll,
   onReset,
   onFocusSpeaker,
+  onAddSpeaker,
+  onDeleteSpeaker,
 }: Props) {
   const hasChanges = speakers.some(
     (sp) => (speakerNames[sp.id] ?? "").trim() !== (originalNames[sp.id] ?? "").trim()
@@ -58,6 +62,11 @@ export function SpeakerNamesPanel({
           <p className="tx-speaker-names-sub">Name detected voices and sync them across the transcript.</p>
         </div>
         <div className="tx-speaker-names-head-actions">
+          {onAddSpeaker && (
+            <button type="button" className="btn btn-sm btn-ghost tx-speaker-add" onClick={onAddSpeaker}>
+              + Add speaker
+            </button>
+          )}
           {saveStatus === "saved" && <span className="tx-speaker-names-status ok">Saved</span>}
           {saveStatus === "error" && (
             <span className="tx-speaker-names-status err">Could not save speaker names</span>
@@ -81,6 +90,8 @@ export function SpeakerNamesPanel({
           const focused = activeSpeakerId === sp.id;
           const hasCustomName = Boolean(value.trim());
           const canReset = value.trim() !== (originalNames[sp.id] ?? "").trim();
+
+          const canDelete = sp.segmentCount === 0 && onDeleteSpeaker;
 
           return (
             <article
@@ -127,6 +138,17 @@ export function SpeakerNamesPanel({
                       onClick={() => onReset(sp.id)}
                     >
                       ↺
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button
+                      type="button"
+                      className="tx-speaker-card-act tx-speaker-card-del"
+                      title="Remove speaker"
+                      aria-label={`Remove ${detected}`}
+                      onClick={() => onDeleteSpeaker(sp.id)}
+                    >
+                      ×
                     </button>
                   )}
                   {hasCustomName && !canReset && (

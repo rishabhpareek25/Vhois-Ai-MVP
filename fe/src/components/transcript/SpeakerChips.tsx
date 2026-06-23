@@ -5,10 +5,16 @@ import { speakerChipStyle } from "../../utils/speakerColors";
 type Props = {
   speakers: Speaker[];
   activeSpeakerId: string | null;
+  assignDropSpeakerId?: string | null;
   onFilter: (speakerId: string | null) => void;
 };
 
-export function SpeakerChips({ speakers, activeSpeakerId, onFilter }: Props) {
+export function SpeakerChips({
+  speakers,
+  activeSpeakerId,
+  assignDropSpeakerId,
+  onFilter,
+}: Props) {
   return (
     <div className="tx-speaker-chips" role="toolbar" aria-label="Speaker filter">
       <button
@@ -20,11 +26,13 @@ export function SpeakerChips({ speakers, activeSpeakerId, onFilter }: Props) {
       </button>
       {speakers.map((sp) => {
         const name = getSpeakerName(sp);
+        const isDropTarget = assignDropSpeakerId === sp.id;
         return (
           <button
             key={sp.id}
             type="button"
-            className={`tx-chip ${activeSpeakerId === sp.id ? "active" : ""}`}
+            data-speaker-drop-id={sp.id}
+            className={`tx-chip ${activeSpeakerId === sp.id ? "active" : ""} ${isDropTarget ? "drop-target" : ""}`}
             style={speakerChipStyle(sp.color)}
             onClick={() => onFilter(activeSpeakerId === sp.id ? null : sp.id)}
           >

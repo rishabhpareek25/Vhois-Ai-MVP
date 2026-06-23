@@ -39,6 +39,7 @@ class Settings:
     backend_host: str
     backend_port: int
     cors_origins: list[str]
+    recall_api_key: str
 
     def __init__(self) -> None:
         self.app_env = _env("APP_ENV", "demo")
@@ -82,6 +83,7 @@ class Settings:
         self.frontend_origin = _env("FRONTEND_ORIGIN")
         self.backend_host = _env("BACKEND_HOST", "127.0.0.1")
         self.backend_port = int(_env("BACKEND_PORT", "8000"))
+        self.recall_api_key = _env("RECALL_API_KEY")
 
         origins: list[str] = []
         for part in self.frontend_origin.split(","):
@@ -112,6 +114,10 @@ class Settings:
             "AUTH_ENABLED",
             bool(self.cognito_user_pool_id and self.cognito_client_id and self.cognito_domain),
         )
+
+        self.feature_unlock_version = int(_env("FEATURE_UNLOCK_VERSION", "1"))
+        self.feature_code_live_stream = _env("FEATURE_CODE_LIVE_STREAM", "vhois-live")
+        self.feature_code_google_meet = _env("FEATURE_CODE_GOOGLE_MEET", "vhois-meet")
 
     @property
     def uses_explicit_aws_keys(self) -> bool:

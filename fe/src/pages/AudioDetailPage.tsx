@@ -1,22 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   deleteJob,
-  getAudioUrl,
+  fetchAudioBlob,
   getJobStatus,
   getMom,
   getTranscript,
-  updateSpeakers,
+  startJob,
+  translateTranscript,
+  updateTranscript,
 } from "../api/client";
-import { Toast } from "../components/Toast";
+import { ToastHost } from "../components/ToastHost";
+import { useToast } from "../hooks/useToast";
 import { Loader } from "../components/Loader";
 import { InsightsStudioTab } from "../components/insights/InsightsStudioTab";
 import { ExportStudioTab } from "../components/export/ExportStudioTab";
-import { normalizeSpeakers } from "../utils/recordingAdapters";
+import { normalizeSpeakers, collectSpeakerRoster, nextSpeakerId } from "../utils/recordingAdapters";
 import { RecordingHeader } from "../components/recording/RecordingHeader";
 import { RecordingTabs, type TabItem } from "../components/recording/RecordingTabs";
 import { TranscriptWorkspace } from "../components/transcript/TranscriptWorkspace";
 import { MinutesStudioTab } from "../components/minutes/MinutesStudioTab";
 import { useBreakpoint } from "../hooks/useMediaQuery";
+import { useSessionCritical } from "../hooks/useSessionCritical";
 import type { JobListItem, MomContent, TranscriptResponse } from "../types";
 import type { DetailTabKey } from "../types/recording";
 import {
@@ -24,7 +28,9 @@ import {
   computeDurationFromSegments,
   normalizeRecording,
   normalizeSegments,
+  segmentsToApi,
 } from "../utils/recordingAdapters";
+import type { TranscriptSegment } from "../types/recording";
 import {
   TERMINAL_STATUSES,
   extractUniqueSpeakers,
@@ -49,17 +55,21 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
   const [tab, setTab] = useState<DetailTabKey>("transcript");
   const [status, setStatus] = useState(job.status);
   const [progressMessage, setProgressMessage] = useState("");
-  const [toast, setToast] = useState("");
+  const { toasts, dismiss, success: showSuccess, error: showError } = useToast();
   const [busy, setBusy] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const processingRef = useRef(false);
   const [transcript, setTranscript] = useState<TranscriptResponse | null>(null);
   const [mom, setMom] = useState<MomContent | null>(null);
   const [speakerEdits, setSpeakerEdits] = useState<Record<string, string>>({});
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [audioUrl, setAudioUrl] = useState<string | undefined>();
   const [audioLoading, setAudioLoading] = useState(true);
+  const [transcriptVersion, setTranscriptVersion] = useState(0);
+  const [translating, setTranslating] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const showError = useCallback((msg: string) => setToast(msg), []);
+  useSessionCritical(busy || translating);
 
   const clearPoll = useCallback(() => {
     if (pollRef.current) {
@@ -71,25 +81,49 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
   const loadTranscript = useCallback(async (id: string) => {
     const data = await getTranscript(id);
     setTranscript(data);
-    setSpeakerEdits((prev) => {
-      const next = { ...prev };
-      for (const [k, v] of Object.entries(data.speakerMap)) if (v) next[k] = v;
-      for (const s of extractUniqueSpeakers(data.transcript)) if (!(s in next)) next[s] = data.speakerMap[s] ?? "";
+    setSpeakerEdits(() => {
+      const next: Record<string, string> = { ...data.speakerMap };
+      for (const s of extractUniqueSpeakers(data.transcript)) {
+        if (!(s in next)) next[s] = "";
+      }
       return next;
     });
+    setTranscriptVersion((v) => v + 1);
   }, []);
 
+  const audioObjectUrlRef = useRef<string | undefined>(undefined);
+  const audioLoadGenRef = useRef(0);
+
   const loadAudioUrl = useCallback(async (id: string) => {
+    const gen = ++audioLoadGenRef.current;
     setAudioLoading(true);
     try {
-      const res = await getAudioUrl(id);
-      setAudioUrl(res.url);
+      const blob = await fetchAudioBlob(id);
+      if (gen !== audioLoadGenRef.current) return;
+      if (audioObjectUrlRef.current) {
+        URL.revokeObjectURL(audioObjectUrlRef.current);
+      }
+      const url = URL.createObjectURL(blob);
+      audioObjectUrlRef.current = url;
+      setAudioUrl(url);
     } catch {
+      if (gen !== audioLoadGenRef.current) return;
       setAudioUrl(undefined);
     } finally {
-      setAudioLoading(false);
+      if (gen === audioLoadGenRef.current) {
+        setAudioLoading(false);
+      }
     }
   }, []);
+
+  useEffect(
+    () => () => {
+      if (audioObjectUrlRef.current) {
+        URL.revokeObjectURL(audioObjectUrlRef.current);
+      }
+    },
+    []
+  );
 
   const loadMom = useCallback(async (id: string) => {
     try {
@@ -102,28 +136,43 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
   const pollStatus = useCallback(async () => {
     try {
       const res = await getJobStatus(jobId);
+      const wasProcessing = processingRef.current;
       setStatus(res.status);
       setProgressMessage(res.progressMessage ?? "");
       if (res.status === "TRANSCRIPT_READY" || res.status === "MOM_READY") {
         clearPoll();
+        processingRef.current = false;
         await loadTranscript(jobId);
         void loadAudioUrl(jobId);
         if (res.status === "MOM_READY") await loadMom(jobId);
+        if (wasProcessing) {
+          const name = job.fileName || "capture";
+          showSuccess(`Transcript ready — ${name}`);
+        }
       } else if (res.status === "FAILED") {
         clearPoll();
-        if (res.errorMessage) showError(res.errorMessage);
+        processingRef.current = false;
+        showError(res.errorMessage || `Transcription failed — ${job.fileName || "capture"}`);
+      } else if (
+        res.status.includes("PROCESSING") ||
+        res.status === "UPLOADING" ||
+        res.status === "STARTING"
+      ) {
+        processingRef.current = true;
       }
     } catch (e) {
       showError(e instanceof Error ? e.message : String(e));
       clearPoll();
     }
-  }, [jobId, clearPoll, loadTranscript, loadMom, loadAudioUrl, showError]);
+  }, [jobId, job.fileName, clearPoll, loadTranscript, loadMom, loadAudioUrl, showError, showSuccess]);
 
   useEffect(() => {
     clearPoll();
+    audioLoadGenRef.current += 1;
     setTranscript(null);
     setMom(null);
     setAudioUrl(undefined);
+    setAudioLoading(true);
     setLoadingDetail(true);
     void (async () => {
       try {
@@ -135,6 +184,8 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
           void loadAudioUrl(jobId);
           if (res.status === "MOM_READY") await loadMom(jobId);
         } else if (!TERMINAL_STATUSES.has(res.status)) {
+          processingRef.current =
+            res.status.includes("PROCESSING") || res.status === "UPLOADING" || res.status === "STARTING";
           void pollStatus();
           pollRef.current = setInterval(() => void pollStatus(), POLL_MS);
         }
@@ -162,8 +213,8 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
   );
 
   const speakerIds = useMemo(
-    () => (transcript?.transcript ? extractUniqueSpeakers(transcript.transcript) : Object.keys(speakerEdits)),
-    [transcript, speakerEdits]
+    () => collectSpeakerRoster(rawSegments, speakerEdits),
+    [rawSegments, speakerEdits]
   );
 
   const speakerStats = useMemo(() => {
@@ -191,21 +242,50 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
     }
   };
 
-  const saveSpeakers = async () => {
-    setBusy(true);
+  const handleRetry = async () => {
+    setRetrying(true);
     try {
-      const cleaned: Record<string, string> = {};
-      for (const [k, v] of Object.entries(speakerEdits)) if (v.trim()) cleaned[k] = v.trim();
-      await updateSpeakers(jobId, cleaned);
-      await loadTranscript(jobId);
-      if (mom) await loadMom(jobId);
+      await startJob(jobId);
+      setStatus("PROCESSING_TRANSCRIPTION");
+      setProgressMessage("Transcription job restarted.");
+      processingRef.current = true;
+      void pollStatus();
+      pollRef.current = setInterval(() => void pollStatus(), POLL_MS);
     } catch (e) {
       showError(e instanceof Error ? e.message : String(e));
-      throw e;
     } finally {
-      setBusy(false);
+      setRetrying(false);
     }
   };
+
+  const saveTranscript = useCallback(
+    async (segments: TranscriptSegment[], speakerMap: Record<string, string>) => {
+      setBusy(true);
+      try {
+        const roster = collectSpeakerRoster(segments, speakerMap);
+        const cleaned: Record<string, string> = {};
+        for (const id of roster) cleaned[id] = (speakerMap[id] ?? "").trim();
+        await updateTranscript(jobId, {
+          speakerMap: cleaned,
+          segments: segmentsToApi(segments),
+        });
+        try {
+          await loadTranscript(jobId);
+        } catch {
+          showSuccess("Transcript saved — refresh if segments look stale");
+          return;
+        }
+        if (mom) void loadMom(jobId);
+        showSuccess("Transcript saved");
+      } catch (e) {
+        showError(e instanceof Error ? e.message : String(e));
+        throw e;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [jobId, loadTranscript, loadMom, mom, showError, showSuccess]
+  );
 
   const handleSpeakerNameChange = useCallback((speakerId: string, name: string) => {
     setSpeakerEdits((prev) => ({ ...prev, [speakerId]: name }));
@@ -218,6 +298,43 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
     [transcript?.speakerMap]
   );
 
+  const handleAddSpeaker = useCallback(() => {
+    setSpeakerEdits((prev) => {
+      const roster = collectSpeakerRoster(rawSegments, prev);
+      const id = nextSpeakerId(roster);
+      return { ...prev, [id]: "" };
+    });
+  }, [rawSegments]);
+
+  const handleDeleteSpeaker = useCallback((speakerId: string) => {
+    setSpeakerEdits((prev) => {
+      const { [speakerId]: _, ...rest } = prev;
+      return rest;
+    });
+  }, []);
+
+  const handleTranslateTranscript = useCallback(async () => {
+    if (translating || !hasTranscript) return;
+    setTranslating(true);
+    try {
+      const data = await translateTranscript(jobId);
+      setTranscript(data);
+      setSpeakerEdits(() => {
+        const next: Record<string, string> = { ...data.speakerMap };
+        for (const s of extractUniqueSpeakers(data.transcript)) {
+          if (!(s in next)) next[s] = "";
+        }
+        return next;
+      });
+      setTranscriptVersion((v) => v + 1);
+      showSuccess("Transcript translated to English");
+    } catch (e) {
+      showError(e instanceof Error ? e.message : "Translation failed");
+    } finally {
+      setTranslating(false);
+    }
+  }, [translating, hasTranscript, jobId, showSuccess, showError]);
+
   useEffect(() => {
     if ((tab !== "insights" && tab !== "raw") || mom || !hasTranscript) return;
     void loadMom(jobId);
@@ -225,7 +342,7 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
 
   return (
     <div className="rec-page">
-      {toast && <Toast message={toast} onDismiss={() => setToast("")} />}
+      <ToastHost toasts={toasts} onDismiss={dismiss} />
 
       <div className="rec-page-sticky">
         <RecordingHeader
@@ -240,6 +357,8 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
           onBack={onBack}
           onDelete={() => void handleDelete()}
           onExport={() => setTab("raw")}
+          onRetry={status === "FAILED" ? () => void handleRetry() : undefined}
+          retrying={retrying}
         />
         <RecordingTabs activeTab={tab} onTabChange={setTab} tabs={RECORDING_TABS} />
         {isProcessing && (
@@ -256,13 +375,18 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
             rawSegments={rawSegments}
             speakerMap={speakerEdits}
             originalSpeakerMap={transcript?.speakerMap ?? {}}
+            resetKey={transcriptVersion}
             loading={loadingDetail && !hasTranscript}
             isProcessing={isProcessing}
             audioLoading={audioLoading && !audioUrl}
-            speakersSaving={busy}
+            saving={busy}
+            translating={translating}
+            onTranslate={() => void handleTranslateTranscript()}
             onSpeakerNameChange={handleSpeakerNameChange}
             onResetSpeakerName={handleResetSpeakerName}
-            onSaveSpeakerNames={saveSpeakers}
+            onAddSpeaker={handleAddSpeaker}
+            onDeleteSpeaker={handleDeleteSpeaker}
+            onSaveTranscript={saveTranscript}
           />
         )}
 
@@ -279,6 +403,7 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
               setStatus("MOM_READY");
             }}
             onError={showError}
+            onSuccess={showSuccess}
           />
         )}
 
@@ -289,7 +414,12 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
                 <h2 className="speakers-v2-title">Who spoke?</h2>
                 <p className="hint">Names sync across transcript, minutes & insights.</p>
               </div>
-              <button type="button" className="btn btn-sm" disabled={busy || !speakerIds.length} onClick={() => void saveSpeakers()}>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={busy || !speakerIds.length}
+                onClick={() => void saveTranscript(segmentsWithNames, speakerEdits)}
+              >
                 {busy ? "Saving…" : "Save all"}
               </button>
             </div>
@@ -342,6 +472,7 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
                 setStatus("MOM_READY");
               }}
               onError={showError}
+              onSuccess={showSuccess}
             />
           ))}
 
@@ -351,10 +482,10 @@ export function AudioDetailPage({ job, onBack, onDeleted }: Props) {
             recording={recording}
             transcript={transcript}
             segments={segmentsWithNames}
-            speakers={normalizeSpeakers(segmentsWithNames, speakerEdits)}
+            speakers={normalizeSpeakers(segmentsWithNames, speakerEdits, speakerIds)}
             mom={mom}
             onError={showError}
-            onSuccess={(msg) => setToast(msg)}
+            onSuccess={showSuccess}
           />
         )}
       </div>

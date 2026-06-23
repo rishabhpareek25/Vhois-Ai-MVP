@@ -3,6 +3,7 @@ import type {
   GeneratedActionItem,
   GeneratedMinutes,
   MinutesTemplateKey,
+  MomCustomSection,
   OutputFormatKey,
 } from "../types/minutes";
 
@@ -27,6 +28,17 @@ function mapActionItems(items: MomContent["action_items"]): GeneratedActionItem[
 
 function extractFormatContent(mom: MomContent, type: string): string | undefined {
   return mom.formats?.find((f) => f.type === type)?.content?.trim() || undefined;
+}
+
+function mapCustomSections(mom: MomContent): MomCustomSection[] {
+  return (mom.custom_content ?? [])
+    .filter((item) => item?.content?.trim())
+    .map((item, i) => ({
+      id: item.id || `custom-${i}`,
+      title: item.title?.trim() || "Custom section",
+      content: item.content.trim(),
+      prompt: item.prompt?.trim() || "",
+    }));
 }
 
 function latestCustom(mom: MomContent): { title: string; content: string; prompt: string } | undefined {
@@ -84,6 +96,7 @@ function emptyGenerated(meta: {
     whatsappSummary: undefined,
     emailDraft: undefined,
     pressNote: undefined,
+    customSections: [],
   };
 }
 
@@ -98,14 +111,16 @@ export function normalizeMomToGenerated(
     outputFormat: OutputFormatKey;
   }
 ): GeneratedMinutes {
+  const customSections = mapCustomSections(mom);
   const custom = latestCustom(mom);
-  const customText = custom?.content ?? "";
+  const customText = customSections.length === 0 ? (custom?.content ?? "") : "";
   const formats = extractFormats(mom);
   const base = emptyGenerated({ ...meta, title: mom.title });
+  const withCustom = (m: GeneratedMinutes): GeneratedMinutes => ({ ...m, customSections });
 
   switch (meta.templateKey) {
     case "formal_mom":
-      return {
+      return withCustom({
         ...base,
         summary: mom.summary?.trim() ?? "",
         keyDiscussionPoints: mom.key_discussion_points ?? [],
@@ -116,56 +131,56 @@ export function normalizeMomToGenerated(
         whatsappSummary: formats.whatsappSummary,
         emailDraft: formats.emailDraft,
         pressNote: formats.pressNote,
-      };
+      });
 
     case "action_items": {
       const items = mapActionItems(mom.action_items);
-      return {
+      return withCustom({
         ...base,
         actionItems: items.length ? items : parseActionItemsFromText(customText),
-      };
+      });
     }
 
     case "executive_summary":
-      return {
+      return withCustom({
         ...base,
         summary: customText || mom.summary?.trim() || "",
-      };
+      });
 
     case "decision_log":
-      return {
+      return withCustom({
         ...base,
         decisions: mom.decisions?.length ? mom.decisions : linesFromText(customText),
-      };
+      });
 
     case "press_note":
-      return {
+      return withCustom({
         ...base,
         pressNote: customText || formats.pressNote,
-      };
+      });
 
     case "whatsapp_summary":
-      return {
+      return withCustom({
         ...base,
         whatsappSummary: customText || formats.whatsappSummary,
-      };
+      });
 
     case "email_followup":
-      return {
+      return withCustom({
         ...base,
         emailDraft: customText || formats.emailDraft,
-      };
+      });
 
     case "client_update":
-      return {
+      return withCustom({
         ...base,
         summary: customText || mom.summary?.trim() || "",
         actionItems: mapActionItems(mom.action_items),
         decisions: mom.decisions ?? [],
-      };
+      });
 
     default:
-      return base;
+      return withCustom(base);
   }
 }
 

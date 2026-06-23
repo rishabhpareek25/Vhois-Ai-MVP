@@ -16,6 +16,8 @@ type Props = {
   onSaveAll: () => void;
   onReset: (speakerId: string) => void;
   onFocusSpeaker: (speakerId: string | null) => void;
+  onAddSpeaker?: () => void;
+  onDeleteSpeaker?: (speakerId: string) => void;
 };
 
 export function MobileSpeakerNamesSheet({
@@ -32,6 +34,8 @@ export function MobileSpeakerNamesSheet({
   onSaveAll,
   onReset,
   onFocusSpeaker,
+  onAddSpeaker,
+  onDeleteSpeaker,
 }: Props) {
   if (!open) return null;
 
@@ -62,6 +66,8 @@ export function MobileSpeakerNamesSheet({
             onSaveAll={onSaveAll}
             onReset={onReset}
             onFocusSpeaker={onFocusSpeaker}
+            onAddSpeaker={onAddSpeaker}
+            onDeleteSpeaker={onDeleteSpeaker}
           />
         </div>
         <div className="tx-sheet-foot">

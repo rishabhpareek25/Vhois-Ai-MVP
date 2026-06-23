@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { generateCustomContent, generateMom, generateMomFormat } from "../../api/client";
+import { generateCustomContent, generateMom, generateMomFormat, getMomVersions, getMomVersion } from "../../api/client";
 import { useBreakpoint } from "../../hooks/useMediaQuery";
+import { useMomUserEditsSave } from "../../hooks/useMomUserEditsSave";
 import type { MomContent, TranscriptResponse } from "../../types";
 import type {
   MinutesAudience,
@@ -13,8 +14,10 @@ import type {
 } from "../../types/minutes";
 import { normalizeMomToGenerated } from "../../utils/minutesAdapters";
 import { copyMinutesText, exportMinutes, type ExportFormat } from "../../utils/minutesExport";
-import { buildGenerationPrompt, getGenerateButtonLabel, getTemplate } from "../../utils/minutesTemplates";
+import { mergeMinutesWithUserEdits } from "../../utils/userEditsUtils";
+import { getMomActionLabel, getTemplate } from "../../utils/minutesTemplates";
 import { Loader } from "../Loader";
+import { ContentSaveBar } from "../shared/ContentSaveBar";
 import { GeneratedMinutesPanel } from "./GeneratedMinutesPanel";
 import { MinutesHero } from "./MinutesHero";
 import { MinutesRightSidebar } from "./MinutesRightSidebar";
@@ -32,12 +35,19 @@ type Props = {
   awaitingTranscript: boolean;
   onMomUpdated: (mom: MomContent) => void;
   onError: (msg: string) => void;
+  onSuccess?: (msg: string) => void;
 };
 
 const FORMAT_API_MAP = {
   whatsapp: "bullet_brief" as const,
   email: "email_recap" as const,
   press: "newspaper" as const,
+};
+
+const FORMAT_LABELS: Record<"whatsapp" | "email" | "press", string> = {
+  whatsapp: "WhatsApp summary",
+  email: "Email draft",
+  press: "Press note",
 };
 
 export function MinutesStudioTab({
@@ -48,6 +58,7 @@ export function MinutesStudioTab({
   awaitingTranscript,
   onMomUpdated,
   onError,
+  onSuccess,
 }: Props) {
   const { isDesktop, isTablet, isMobile } = useBreakpoint();
   const promptEditedRef = useRef(false);
@@ -74,6 +85,20 @@ export function MinutesStudioTab({
   const [promptCollapsed, setPromptCollapsed] = useState(false);
   const sidebarRef = useRef<HTMLDivElement>(null);
 
+  const {
+    userEdits,
+    patchUserEdits,
+    loadFromMom,
+    saveStatus,
+    handleSave,
+  } = useMomUserEditsSave({
+    jobId,
+    versionId: activeVersionId,
+    enabled: Boolean(activeVersionId && hasTranscript),
+    onSaved: (updated) => onMomUpdated(updated),
+    onError,
+  });
+
   const activeMinutes = useMemo(
     () => versions.find((v) => v.id === activeVersionId)?.minutes ?? null,
     [versions, activeVersionId]
@@ -88,24 +113,6 @@ export function MinutesStudioTab({
       outputFormat: fmt,
     }),
     []
-  );
-
-  const pushVersion = useCallback(
-    (mom: MomContent, tpl: MinutesTemplateKey, fmt: OutputFormatKey) => {
-      const id = crypto.randomUUID();
-      const versionLabel = versions.length === 0 ? "v1" : `v${versions.length + 1}`;
-      const createdAt = new Date().toISOString();
-      const entry: MinutesVersionEntry = {
-        id,
-        version: versionLabel,
-        createdAt,
-        minutes: normalizeMomToGenerated(mom, buildMeta(id, versionLabel, createdAt, tpl, fmt)),
-      };
-      setVersions((prev) => [entry, ...prev]);
-      setActiveVersionId(id);
-      return entry;
-    },
-    [versions.length, buildMeta]
   );
 
   const refreshActiveVersion = useCallback(
@@ -128,18 +135,52 @@ export function MinutesStudioTab({
   );
 
   useEffect(() => {
-    if (!existingMom || versions.length > 0) return;
-    const id = crypto.randomUUID();
-    const createdAt = new Date().toISOString();
-    const entry: MinutesVersionEntry = {
-      id,
-      version: "v1",
-      createdAt,
-      minutes: normalizeMomToGenerated(existingMom, buildMeta(id, "v1", createdAt, "formal_mom", "structured_minutes")),
-    };
-    setVersions([entry]);
-    setActiveVersionId(id);
-  }, [existingMom, versions.length, buildMeta]);
+    let mounted = true;
+    getMomVersions(jobId).then((res) => {
+      if (!mounted) return;
+      if (res.versions && res.versions.length > 0) {
+        setVersions(res.versions.map(v => ({
+          id: v.id,
+          version: v.version,
+          createdAt: v.createdAt,
+          minutes: normalizeMomToGenerated({ title: "Loading...", summary: "Loading..." } as any, buildMeta(v.id, v.version, v.createdAt, v.templateKey as MinutesTemplateKey, v.outputFormat as OutputFormatKey))
+        })));
+        if (!activeVersionId) {
+          setActiveVersionId(res.versions[0].id);
+        }
+      } else if (existingMom && versions.length === 0) {
+        const id = crypto.randomUUID();
+        const createdAt = new Date().toISOString();
+        const entry: MinutesVersionEntry = {
+          id,
+          version: "v1",
+          createdAt,
+          minutes: normalizeMomToGenerated(existingMom, buildMeta(id, "v1", createdAt, "formal_mom", "structured_minutes")),
+        };
+        setVersions([entry]);
+        setActiveVersionId(id);
+      }
+    }).catch(console.error);
+    return () => { mounted = false; };
+  }, [jobId]);
+
+  // Load the active version's actual content when selected
+  useEffect(() => {
+    if (!activeVersionId) return;
+    const version = versions.find(v => v.id === activeVersionId);
+    if (version && version.minutes.title === "Loading...") {
+      getMomVersion(jobId, activeVersionId).then(res => {
+        loadFromMom(res.mom.user_edits);
+        setVersions(prev => prev.map(v => {
+          if (v.id !== activeVersionId) return v;
+          return {
+            ...v,
+            minutes: normalizeMomToGenerated(res.mom, buildMeta(v.id, v.version, v.createdAt, v.minutes.templateKey, v.minutes.outputFormat))
+          };
+        }));
+      }).catch(console.error);
+    }
+  }, [activeVersionId, jobId, buildMeta, loadFromMom]);
 
   const handleSelectTemplate = useCallback((key: MinutesTemplateKey) => {
     setTemplateKey(key);
@@ -160,39 +201,91 @@ export function MinutesStudioTab({
     setGenerating(true);
     setError(null);
     try {
-      const builtPrompt = buildGenerationPrompt(templateKey, {
-        customPromptEnabled,
-        prompt,
+      if (customPromptEnabled) {
+        const trimmed = prompt.trim();
+        if (!trimmed) {
+          const msg = "Enter a custom prompt describing the section you want generated.";
+          setError(msg);
+          onError(msg);
+          return;
+        }
+        const momResponse = await generateCustomContent(jobId, trimmed);
+        const mom = momResponse.mom;
+        onMomUpdated(mom);
+        const targetVersionId = activeVersionId ?? versions[0]?.id ?? null;
+        if (targetVersionId) {
+          if (!activeVersionId) setActiveVersionId(targetVersionId);
+          setVersions((prev) =>
+            prev.map((v) => {
+              if (v.id !== targetVersionId) return v;
+              return {
+                ...v,
+                minutes: normalizeMomToGenerated(
+                  mom,
+                  buildMeta(v.id, v.version, v.createdAt, v.minutes.templateKey, v.minutes.outputFormat)
+                ),
+              };
+            })
+          );
+        } else {
+          const id = crypto.randomUUID();
+          const createdAt = new Date().toISOString();
+          const entry: MinutesVersionEntry = {
+            id,
+            version: "v1",
+            createdAt,
+            minutes: normalizeMomToGenerated(mom, buildMeta(id, "v1", createdAt, templateKey, outputFormat)),
+          };
+          setVersions([entry]);
+          setActiveVersionId(id);
+        }
+        window.requestAnimationFrame(() => {
+          outputRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+        onSuccess?.("Custom section generated");
+        return;
+      }
+
+      const momResponse = await generateMom(jobId, {
+        templateKey,
         tone,
         audience,
         length,
         promptFormat,
-        includeNamedSpeakers,
-        includeDecisions,
+        customPrompt: null,
+        outputFormat,
+        includeSummary: true,
         includeActionItems,
+        includeDecisions,
+        includeRisks: true,
+        includeSpeakerInsights: includeNamedSpeakers,
+        includeMeetingInsights: true,
+        includeNamedSpeakers,
       });
+      const mom = momResponse.mom;
+      loadFromMom(mom.user_edits);
+      const meta = momResponse.versionMeta;
+      const vId = meta?.id ?? crypto.randomUUID();
+      const vLabel = meta?.version ?? `v${versions.length + 1}`;
+      const createdAt = meta?.createdAt ?? new Date().toISOString();
+      const tpl = (meta?.templateKey as MinutesTemplateKey | undefined) ?? templateKey;
+      const fmt = (meta?.outputFormat as OutputFormatKey | undefined) ?? outputFormat;
 
-      let mom: MomContent;
-      if (templateKey === "formal_mom" && !customPromptEnabled) {
-        mom = (
-          await generateMom(jobId, {
-            includeSummary: true,
-            includeActionItems,
-            includeDecisions,
-            includeRisks: true,
-            includeSpeakerInsights: includeNamedSpeakers,
-            includeMeetingInsights: true,
-          })
-        ).mom;
-      } else {
-        mom = (await generateCustomContent(jobId, builtPrompt)).mom;
-      }
+      const entry: MinutesVersionEntry = {
+        id: vId,
+        version: vLabel,
+        createdAt,
+        minutes: normalizeMomToGenerated(mom, buildMeta(vId, vLabel, createdAt, tpl, fmt)),
+      };
+
+      setVersions((prev) => [entry, ...prev]);
+      setActiveVersionId(vId);
 
       onMomUpdated(mom);
-      pushVersion(mom, templateKey, outputFormat);
       window.requestAnimationFrame(() => {
         outputRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
+      onSuccess?.(`Minutes generated — ${getTemplate(tpl).label} (${vLabel})`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Failed to generate minutes.";
       setError(msg);
@@ -217,7 +310,11 @@ export function MinutesStudioTab({
     outputFormat,
     onMomUpdated,
     onError,
-    pushVersion,
+    onSuccess,
+    versions,
+    activeVersionId,
+    refreshActiveVersion,
+    buildMeta,
   ]);
 
   const runGenerateFormat = useCallback(
@@ -226,13 +323,25 @@ export function MinutesStudioTab({
       setFormatGenerating(format);
       setError(null);
       try {
-        const mom = (await generateMomFormat(jobId, FORMAT_API_MAP[format])).mom;
+        const momResponse = await generateMomFormat(jobId, FORMAT_API_MAP[format]);
+        const mom = momResponse.mom;
         onMomUpdated(mom);
         if (activeVersionId) {
           refreshActiveVersion(mom);
         } else {
-          pushVersion(mom, templateKey, outputFormat);
+          // Fallback if no active version
+          const id = crypto.randomUUID();
+          const createdAt = new Date().toISOString();
+          const entry: MinutesVersionEntry = {
+            id,
+            version: "v1",
+            createdAt,
+            minutes: normalizeMomToGenerated(mom, buildMeta(id, "v1", createdAt, templateKey, outputFormat)),
+          };
+          setVersions([entry]);
+          setActiveVersionId(id);
         }
+        onSuccess?.(`${FORMAT_LABELS[format]} generated`);
       } catch (e) {
         const msg = e instanceof Error ? e.message : "Failed to generate format.";
         setError(msg);
@@ -248,11 +357,31 @@ export function MinutesStudioTab({
       onMomUpdated,
       activeVersionId,
       refreshActiveVersion,
-      pushVersion,
       templateKey,
       outputFormat,
       onError,
+      onSuccess,
+      buildMeta,
     ]
+  );
+
+
+  const handleCopy = useCallback(async () => {
+    if (!activeMinutes) return;
+    const merged = mergeMinutesWithUserEdits(activeMinutes, userEdits);
+    await copyMinutesText(merged);
+    onSuccess?.("Minutes copied to clipboard");
+  }, [activeMinutes, userEdits, onSuccess]);
+
+  const handleExport = useCallback(
+    async (fmt: ExportFormat) => {
+      if (!activeMinutes) return;
+      const merged = mergeMinutesWithUserEdits(activeMinutes, userEdits);
+      const name = fileName.replace(/\.[^.]+$/, "") || "minutes";
+      await exportMinutes(merged, fmt, name);
+      onSuccess?.(`Minutes exported as ${fmt.toUpperCase()}`);
+    },
+    [activeMinutes, userEdits, fileName, onSuccess]
   );
 
   useEffect(() => {
@@ -272,9 +401,13 @@ export function MinutesStudioTab({
     return <Loader label="Waiting for transcript…" />;
   }
 
-  const baseName = fileName.replace(/\.[^.]+$/, "") || "minutes";
   const showSidebar = isDesktop || isTablet;
-  const generateLabel = useMemo(() => getGenerateButtonLabel(templateKey), [templateKey]);
+  const hasGeneratedMinutes =
+    versions.length > 0 && activeMinutes != null && activeMinutes.title !== "Loading...";
+  const generateLabel = useMemo(
+    () => getMomActionLabel(templateKey, hasGeneratedMinutes, customPromptEnabled),
+    [templateKey, hasGeneratedMinutes, customPromptEnabled]
+  );
 
   return (
     <div className="mom-studio">
@@ -316,8 +449,18 @@ export function MinutesStudioTab({
           />
 
           <div ref={outputRef}>
+            {hasGeneratedMinutes && (
+              <ContentSaveBar
+                status={saveStatus}
+                label="minutes"
+                onSave={() => void handleSave()}
+              />
+            )}
             <GeneratedMinutesPanel
               minutes={activeMinutes}
+              userEdits={userEdits}
+              onUserEditsChange={patchUserEdits}
+              editsDisabled={generating || !activeVersionId}
               generating={generating}
               formatGenerating={formatGenerating}
               error={error}
@@ -325,8 +468,8 @@ export function MinutesStudioTab({
               mobile={isMobile}
               generateLabel={generateLabel}
               onRegenerate={() => void runGenerate()}
-              onCopy={() => activeMinutes && void copyMinutesText(activeMinutes)}
-              onDownload={(fmt) => activeMinutes && void exportMinutes(activeMinutes, fmt, baseName)}
+              onCopy={() => void handleCopy()}
+              onDownload={(fmt) => void handleExport(fmt)}
               onRetry={() => void runGenerate()}
               onTryTemplate={(t) => {
                 handleSelectTemplate(t);
@@ -344,11 +487,11 @@ export function MinutesStudioTab({
               selectedFormat={outputFormat}
               versions={versions}
               activeVersionId={activeVersionId}
-              hasMinutes={Boolean(activeMinutes)}
+              hasMinutes={hasGeneratedMinutes}
               onSelectTemplate={handleSelectTemplate}
               onSelectFormat={setOutputFormat}
               onSelectVersion={setActiveVersionId}
-              onExport={(fmt: ExportFormat) => activeMinutes && void exportMinutes(activeMinutes, fmt, baseName)}
+              onExport={(fmt: ExportFormat) => void handleExport(fmt)}
               onViewAllTemplates={scrollToSidebar}
             />
           </div>
@@ -370,12 +513,12 @@ export function MinutesStudioTab({
             selectedFormat={outputFormat}
             versions={versions}
             activeVersionId={activeVersionId}
-            hasMinutes={Boolean(activeMinutes)}
+            hasMinutes={hasGeneratedMinutes}
             onSelectTemplate={handleSelectTemplate}
             onSelectFormat={setOutputFormat}
             onSelectVersion={setActiveVersionId}
-            onExport={(fmt) => activeMinutes && void exportMinutes(activeMinutes, fmt, baseName)}
-            onCopy={() => activeMinutes && void copyMinutesText(activeMinutes)}
+            onExport={(fmt) => void handleExport(fmt)}
+            onCopy={() => void handleCopy()}
           />
         </>
       )}

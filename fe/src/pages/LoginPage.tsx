@@ -32,7 +32,6 @@ export function LoginPage() {
               <div className="login-portal-sonar" aria-hidden>
                 <span /><span /><span />
               </div>
-              <div className="login-v2-logo-ring login-portal-logo-ring" />
               <AudioWaveformLogo size="xl" />
             </div>
 
@@ -42,8 +41,8 @@ export function LoginPage() {
                 Enterprise Playground
               </div>
               <h1 className="login-portal-title">
-                <span className="login-portal-brand">VHOIS</span>
-                <span className="login-portal-brand-suffix">.AI</span>
+                <span className="login-portal-headline-primary">VHOIS</span>
+                <span className="login-portal-headline-accent">.AI</span>
               </h1>
               <p className="login-portal-lead">
                 Where voice becomes intelligence. Validate transcription, AI workflows, and export pipelines in a live sandbox — the same engine that powers production.
@@ -59,8 +58,8 @@ export function LoginPage() {
             <div className="login-portal-metrics">
               {METRICS.map((m) => (
                 <div key={m.label}>
-                  <strong>{m.value}</strong>
-                  <span>{m.label}</span>
+                  <span className="login-portal-metric-value">{m.value}</span>
+                  <span className="login-portal-metric-label">{m.label}</span>
                 </div>
               ))}
             </div>
@@ -79,7 +78,7 @@ export function LoginPage() {
               </div>
 
               <p className="login-portal-terminal-eyebrow">Workspace access</p>
-              <h2>Enter the playground</h2>
+              <h2 className="login-portal-terminal-title">Enter the playground</h2>
               <p className="login-portal-terminal-sub">
                 Authenticate to explore the full voice intelligence stack in an isolated environment.
               </p>

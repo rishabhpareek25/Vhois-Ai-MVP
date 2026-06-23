@@ -153,6 +153,21 @@ export function useAudioController({ audioUrl, segments, onTimeUpdate }: Options
     [segments]
   );
 
+  const playRange = useCallback(async (start: number, end: number) => {
+    const el = audioRef.current;
+    if (!el) return;
+    segmentEndRef.current = end;
+    el.currentTime = start;
+    setCurrentTime(start);
+    setActiveSegmentId(null);
+    try {
+      await el.play();
+      setIsPlaying(true);
+    } catch {
+      setError("Playback blocked");
+    }
+  }, []);
+
   return {
     audioRef,
     isPlaying,
@@ -166,5 +181,6 @@ export function useAudioController({ audioUrl, segments, onTimeUpdate }: Options
     toggle,
     seek,
     playSegment,
+    playRange,
   };
 }

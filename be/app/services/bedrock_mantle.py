@@ -103,6 +103,51 @@ def chat_completion(
     return str(content).strip()
 
 
+def chat_stream(
+    model_id: str,
+    prompt: str,
+    *,
+    max_tokens: int = 2000,
+    temperature: float = 0.2,
+    system: str | None = None,
+) -> Any:
+    import json
+    messages: list[dict[str, str]] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+
+    payload = {
+        "model": model_id,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "stream": True,
+    }
+    url = f"{mantle_base_url()}/chat/completions"
+    
+    with httpx.Client(timeout=60.0) as client:
+        with client.stream("POST", url, headers=_auth_headers(), json=payload) as response:
+            if response.status_code != 200:
+                raise _parse_error(model_id, response)
+            for line in response.iter_lines():
+                if not line:
+                    continue
+                if line.startswith("data: "):
+                    data_str = line[6:]
+                    if data_str.strip() == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                        choices = chunk.get("choices", [])
+                        if choices:
+                            delta = choices[0].get("delta", {})
+                            if "content" in delta:
+                                yield delta["content"]
+                    except Exception:
+                        pass
+
+
 def probe_model(model_id: str) -> tuple[bool, MantleError | None]:
     try:
         chat_completion(

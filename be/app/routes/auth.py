@@ -18,6 +18,8 @@ class AuthConfigResponse(BaseModel):
     redirectUri: str
     logoutUri: str
     scopes: str
+    liveStreamApiKey: str | None = None
+    liveStreamUrl: str | None = None
 
 
 class MeResponse(BaseModel):
@@ -36,6 +38,15 @@ class TokenResponse(BaseModel):
     refresh_token: str | None = None
 
 
+class RefreshRequest(BaseModel):
+    refreshToken: str
+
+
+class RefreshResponse(BaseModel):
+    access_token: str
+    id_token: str
+
+
 @router.get("/config", response_model=AuthConfigResponse)
 def auth_config() -> AuthConfigResponse:
     s = get_settings()
@@ -48,6 +59,8 @@ def auth_config() -> AuthConfigResponse:
         redirectUri=s.cognito_redirect_uri,
         logoutUri=s.cognito_logout_uri,
         scopes=s.cognito_scopes,
+        liveStreamApiKey=s.transcription_api_key,
+        liveStreamUrl=s.transcription_api_url,
     )
 
 
@@ -76,6 +89,36 @@ async def exchange_token(body: TokenRequest) -> TokenResponse:
         access_token=payload["access_token"],
         id_token=payload["id_token"],
         refresh_token=payload.get("refresh_token"),
+    )
+
+
+@router.post("/refresh", response_model=RefreshResponse)
+async def refresh_token(body: RefreshRequest) -> RefreshResponse:
+    """Exchange a Cognito refresh token for a fresh access + id token pair.
+
+    Cognito does NOT return a new refresh token on refresh — the existing one
+    remains valid until it expires (default: 30 days).
+    """
+    s = get_settings()
+    data: dict = {
+        "grant_type": "refresh_token",
+        "client_id": s.cognito_client_id,
+        "refresh_token": body.refreshToken,
+    }
+    if s.cognito_client_secret:
+        data["client_secret"] = s.cognito_client_secret
+    async with httpx.AsyncClient() as client:
+        r = await client.post(
+            f"https://{s.cognito_domain}/oauth2/token",
+            data=data,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+    if r.status_code != 200:
+        raise HTTPException(status_code=r.status_code, detail=r.text)
+    payload = r.json()
+    return RefreshResponse(
+        access_token=payload["access_token"],
+        id_token=payload["id_token"],
     )
 
 

@@ -60,6 +60,16 @@ class S3Service:
         except ClientError:
             return False
 
+    def get_object_bytes(self, key: str) -> tuple[bytes, str | None]:
+        try:
+            response = self.client.get_object(Bucket=self.bucket, Key=key)
+            body = response["Body"].read()
+            return body, response.get("ContentType")
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in ("NoSuchKey", "404"):
+                raise FileNotFoundError(f"S3 object not found: {key}") from exc
+            raise
+
     def delete_keys(self, keys: list[str]) -> None:
         if not keys:
             return

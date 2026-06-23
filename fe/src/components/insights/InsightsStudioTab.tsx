@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { generateCallInsights } from "../../api/client";
+import { generateCallInsights, generateCustomInsights } from "../../api/client";
 import { useBreakpoint } from "../../hooks/useMediaQuery";
+import { useMomUserEditsSave } from "../../hooks/useMomUserEditsSave";
 import type { MomContent, TranscriptResponse } from "../../types";
 import type {
   AnalysisDepth,
@@ -11,12 +12,12 @@ import type {
 import { DEFAULT_INSIGHTS_FILTERS } from "../../types/insights";
 import {
   buildKpiStrip,
-  deriveInsightsFromMom,
-  getDemoInsights,
   normalizeInsights,
 } from "../../utils/insightsAdapters";
+import { mergeInsightsWithUserEdits, emptyInsightsUserEdits } from "../../utils/userEditsUtils";
 import { buildInsightsPrompt, DEFAULT_INSIGHT_PROMPT } from "../../utils/insightPrompts";
 import { exportInsightsCsv, exportInsightsDocument } from "../../utils/insightsExport";
+import { ContentSaveBar } from "../shared/ContentSaveBar";
 import { ConversationBreakdownChart, OutcomePredictionGauges, SentimentEnergyTimeline } from "./InsightCharts";
 import {
   CoachingOpportunitiesCard,
@@ -25,6 +26,7 @@ import {
   ManagerSummaryCard,
   NextBestActionsCard,
 } from "./InsightContentCards";
+import { CustomInsightSections } from "./CustomInsightSections";
 import { CriticalMomentsTable } from "./CriticalMomentsTable";
 import { InsightPromptEditor } from "./InsightPromptEditor";
 import { AgentQualitySignalsCard, CustomerBehaviorSignalsCard } from "./InsightSignalCards";
@@ -47,6 +49,7 @@ type Props = {
   hasTranscript: boolean;
   onMomUpdated: (mom: MomContent) => void;
   onError: (msg: string) => void;
+  onSuccess?: (msg: string) => void;
   onSeek?: (seconds: number) => void;
 };
 
@@ -66,6 +69,7 @@ export function InsightsStudioTab({
   hasTranscript,
   onMomUpdated,
   onError,
+  onSuccess,
   onSeek,
 }: Props) {
   const { isDesktop, isTablet, isMobile } = useBreakpoint();
@@ -78,24 +82,47 @@ export function InsightsStudioTab({
   const [activeChip, setActiveChip] = useState<string | null>(null);
   const [filters, setFilters] = useState<InsightsFilters>(DEFAULT_INSIGHTS_FILTERS);
   const [generating, setGenerating] = useState(false);
+  const [customGenerating, setCustomGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [promptCollapsed, setPromptCollapsed] = useState(true);
   const [mobileSheet, setMobileSheet] = useState<MobileSheet>(null);
 
+  const {
+    userEdits,
+    patchUserEdits,
+    loadFromMom,
+    saveStatus,
+    handleSave,
+  } = useMomUserEditsSave({
+    jobId,
+    versionId: null,
+    enabled: hasTranscript && Boolean(mom?.call_insights),
+    onSaved: (updated) => onMomUpdated(updated),
+    onError,
+  });
+
+  const insightsUserEdits = userEdits.insights ?? emptyInsightsUserEdits();
+  const patchInsightsEdits = useCallback(
+    (patch: Partial<typeof insightsUserEdits>) => {
+      patchUserEdits({ insights: { ...insightsUserEdits, ...patch } });
+    },
+    [insightsUserEdits, patchUserEdits]
+  );
+
   const storedInsights = hasStoredCallInsights(mom);
+  const customInsightItems = mom?.custom_insights ?? [];
+  const hasGeneratedInsights = storedInsights || customInsightItems.length > 0;
+  const showMainDashboard = storedInsights || (generating && !storedInsights);
+  const insightsActionLabel = storedInsights ? "Regenerate Insights" : "Generate Insights";
+  const customInsightActionLabel =
+    customInsightItems.length > 0 ? "Regenerate custom insight" : "Generate custom insight";
 
   const insights: GeneratedInsights | null = useMemo(() => {
     if (storedInsights) return normalizeInsights(mom, transcript, packKey);
-    if (mom && (mom.meeting_insights || mom.summary)) {
-      return deriveInsightsFromMom(mom, transcript, packKey);
-    }
     return null;
   }, [mom, transcript, packKey, storedInsights]);
 
-  const displayInsights = insights ?? getDemoInsights();
-  const isEmpty = !storedInsights && !generating && !insights;
-  const showFadedPreview = isEmpty;
-  const kpis = useMemo(() => buildKpiStrip(displayInsights), [displayInsights]);
+  const kpis = useMemo(() => (insights ? buildKpiStrip(insights) : []), [insights]);
 
   const runGenerate = useCallback(async () => {
     if (!hasTranscript) return;
@@ -112,6 +139,7 @@ export function InsightsStudioTab({
         includeRiskEvents: includeRisk,
       });
       onMomUpdated(res.mom);
+      onSuccess?.("Call insights generated");
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Failed to generate insights. Please try again.";
       setError(msg);
@@ -130,7 +158,32 @@ export function InsightsStudioTab({
     includeRisk,
     onMomUpdated,
     onError,
+    onSuccess,
   ]);
+
+  const runGenerateCustom = useCallback(async () => {
+    if (!hasTranscript) return;
+    const trimmed = prompt.trim();
+    if (!trimmed) {
+      const msg = "Enter a prompt describing the insight section you want generated.";
+      setError(msg);
+      onError(msg);
+      return;
+    }
+    setCustomGenerating(true);
+    setError(null);
+    try {
+      const res = await generateCustomInsights(jobId, trimmed);
+      onMomUpdated(res.mom);
+      onSuccess?.("Custom insight section generated");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Failed to generate custom insight.";
+      setError(msg);
+      onError(msg);
+    } finally {
+      setCustomGenerating(false);
+    }
+  }, [hasTranscript, jobId, prompt, onMomUpdated, onError, onSuccess]);
 
   const handleChipSelect = useCallback((id: string, chipPrompt: string) => {
     setActiveChip(id);
@@ -143,26 +196,36 @@ export function InsightsStudioTab({
         onError("Generate call insights first to export this report.");
         return;
       }
+      const merged = mergeInsightsWithUserEdits(insights, insightsUserEdits);
       const base = fileName.replace(/\.[^.]+$/, "") || "call";
       try {
         if (fmt === "share") {
           await navigator.clipboard?.writeText(window.location.href);
+          onSuccess?.("Link copied to clipboard");
           return;
         }
         if (fmt === "csv") {
-          exportInsightsCsv(insights, base);
+          exportInsightsCsv(merged, base);
+          onSuccess?.("Insights exported as CSV");
           return;
         }
-        await exportInsightsDocument(insights, fmt, base);
+        await exportInsightsDocument(merged, fmt, base);
+        onSuccess?.(`Insights exported as ${fmt.toUpperCase()}`);
       } catch (e) {
         onError(e instanceof Error ? e.message : "Export failed");
       }
     },
-    [insights, storedInsights, fileName, onError]
+    [insights, storedInsights, insightsUserEdits, fileName, onError, onSuccess]
   );
 
   const showSidebar = isDesktop;
   const baseName = fileName.replace(/\.[^.]+$/, "") || "call";
+
+  useEffect(() => {
+    if (storedInsights && mom?.call_insights) {
+      loadFromMom(mom.user_edits);
+    }
+  }, [storedInsights, mom?.call_insights?.id, loadFromMom]);
 
   useEffect(() => {
     if (storedInsights && mom?.call_insights?.packKey) {
@@ -177,8 +240,8 @@ export function InsightsStudioTab({
           <InsightsHero
             generating={generating}
             disabled={!hasTranscript}
+            hasInsights={storedInsights}
             onGenerate={() => void runGenerate()}
-            onRerun={() => void runGenerate()}
           />
 
           <InsightPromptEditor
@@ -190,6 +253,8 @@ export function InsightsStudioTab({
             includeRisk={includeRisk}
             activeChip={activeChip}
             generating={generating}
+            customGenerating={customGenerating}
+            customActionLabel={customInsightActionLabel}
             collapsed={isMobile && promptCollapsed}
             onPromptChange={setPrompt}
             onPackChange={setPackKey}
@@ -198,7 +263,7 @@ export function InsightsStudioTab({
             onIncludeCoaching={setIncludeCoaching}
             onIncludeRisk={setIncludeRisk}
             onChipSelect={handleChipSelect}
-            onGenerateCustom={() => void runGenerate()}
+            onGenerateCustom={() => void runGenerateCustom()}
             onToggleCollapse={isMobile ? () => setPromptCollapsed((v) => !v) : undefined}
           />
 
@@ -217,16 +282,16 @@ export function InsightsStudioTab({
             </div>
           )}
 
-          {isEmpty && (
+          {!hasGeneratedInsights && !generating && (
             <div className="ins-empty-card">
               <strong>No insights generated yet</strong>
               <p>
-                Generate call intelligence from this transcript to evaluate performance, sentiment, risks, and
-                coaching opportunities.
+                Configure your insight pack and prompt above, then click <strong>{insightsActionLabel}</strong> to
+                analyze this call.
               </p>
               <div className="ins-empty-actions">
                 <button type="button" className="ins-btn-primary" disabled={!hasTranscript || generating} onClick={() => void runGenerate()}>
-                  Generate Insights
+                  {insightsActionLabel}
                 </button>
                 <button
                   type="button"
@@ -254,89 +319,131 @@ export function InsightsStudioTab({
             </div>
           )}
 
-          <div className={`ins-dashboard ${showFadedPreview ? "faded-preview" : ""} ${generating ? "loading" : ""}`}>
-            <InsightsKpiStrip kpis={kpis} loading={generating} />
+          {storedInsights && (
+            <ContentSaveBar
+              status={saveStatus}
+              label="insights notes"
+              onSave={() => void handleSave()}
+            />
+          )}
 
-            <div className="ins-section-stack">
-              <section className="ins-section ins-section-full">
-                <article className="ins-panel-card">
-                  <h3 className="ins-panel-title">
-                    <span className="ins-panel-num">A.</span> Sentiment &amp; Energy Timeline
-                  </h3>
-                  {generating ? (
-                    <div className="ins-skel-block tall" />
-                  ) : (
-                    <SentimentEnergyTimeline points={displayInsights.sentimentTimeline} />
-                  )}
-                </article>
-              </section>
+          {(showMainDashboard || customInsightItems.length > 0 || customGenerating) && (
+            <div className={`ins-dashboard ${generating ? "loading" : ""}`}>
+              {showMainDashboard && (
+                <>
+                  <InsightsKpiStrip kpis={kpis} loading={generating} />
 
-              <section className="ins-section ins-section-row">
-                <article className="ins-panel-card">
-                  <h3 className="ins-panel-title">
-                    <span className="ins-panel-num">B.</span> Conversation Breakdown
-                  </h3>
-                  {generating ? (
-                    <div className="ins-skel-block" />
-                  ) : (
-                    <ConversationBreakdownChart data={displayInsights.conversationBreakdown} />
-                  )}
-                </article>
-                <AgentQualitySignalsCard items={displayInsights.agentQualitySignals} loading={generating} />
-              </section>
+                  <div className="ins-section-stack">
+                    <section className="ins-section ins-section-full">
+                      <article className="ins-panel-card">
+                        <h3 className="ins-panel-title">
+                          <span className="ins-panel-num">A.</span> Sentiment &amp; Energy Timeline
+                        </h3>
+                        {generating || !insights ? (
+                          <div className="ins-skel-block tall" />
+                        ) : (
+                          <SentimentEnergyTimeline points={insights.sentimentTimeline} />
+                        )}
+                      </article>
+                    </section>
 
-              <section className="ins-section ins-section-row">
-                <CustomerBehaviorSignalsCard items={displayInsights.customerBehaviorSignals} loading={generating} />
-                <CoachingOpportunitiesCard items={displayInsights.coachingOpportunities} loading={generating} />
-              </section>
+                    <section className="ins-section ins-section-row">
+                      <article className="ins-panel-card">
+                        <h3 className="ins-panel-title">
+                          <span className="ins-panel-num">B.</span> Conversation Breakdown
+                        </h3>
+                        {generating || !insights ? (
+                          <div className="ins-skel-block" />
+                        ) : (
+                          <ConversationBreakdownChart data={insights.conversationBreakdown} />
+                        )}
+                      </article>
+                      <AgentQualitySignalsCard items={insights?.agentQualitySignals ?? []} loading={generating || !insights} />
+                    </section>
 
-              <section className="ins-section ins-section-full">
-                <KeyInsightsCard items={displayInsights.keyInsights} loading={generating} />
-              </section>
+                    <section className="ins-section ins-section-row">
+                      <CustomerBehaviorSignalsCard items={insights?.customerBehaviorSignals ?? []} loading={generating || !insights} />
+                      <CoachingOpportunitiesCard
+                        items={insights?.coachingOpportunities ?? []}
+                        loading={generating || !insights}
+                        userItems={insightsUserEdits.coachingOpportunities}
+                        editsDisabled={generating || !storedInsights}
+                        onUserItemsChange={(coachingOpportunities) =>
+                          patchInsightsEdits({ coachingOpportunities })
+                        }
+                      />
+                    </section>
 
-              <section className="ins-section ins-section-full">
-                <CriticalMomentsTable
-                  moments={displayInsights.criticalMoments}
-                  loading={generating}
-                  mobile={isMobile}
-                  onSeek={onSeek}
-                />
-              </section>
+                    <section className="ins-section ins-section-full">
+                      <KeyInsightsCard
+                        items={insights?.keyInsights ?? []}
+                        loading={generating || !insights}
+                        userItems={insightsUserEdits.keyInsights}
+                        editsDisabled={generating || !storedInsights}
+                        onUserItemsChange={(keyInsights) => patchInsightsEdits({ keyInsights })}
+                      />
+                    </section>
 
-              <section className="ins-section ins-section-full">
-                <article className="ins-panel-card">
-                  <h3 className="ins-panel-title">
-                    <span className="ins-panel-num">H.</span> Outcome Prediction
-                  </h3>
-                  {generating ? (
-                    <div className="ins-skel-block" />
-                  ) : (
-                    <OutcomePredictionGauges data={displayInsights.outcomePrediction} />
-                  )}
-                </article>
-              </section>
+                    <section className="ins-section ins-section-full">
+                      <CriticalMomentsTable
+                        moments={insights?.criticalMoments ?? []}
+                        loading={generating || !insights}
+                        mobile={isMobile}
+                        onSeek={onSeek}
+                      />
+                    </section>
 
-              <section className="ins-section ins-section-full">
-                <ManagerSummaryCard text={displayInsights.managerSummary} loading={generating} />
-              </section>
+                    <section className="ins-section ins-section-full">
+                      <article className="ins-panel-card">
+                        <h3 className="ins-panel-title">
+                          <span className="ins-panel-num">H.</span> Outcome Prediction
+                        </h3>
+                        {generating || !insights ? (
+                          <div className="ins-skel-block" />
+                        ) : (
+                          <OutcomePredictionGauges data={insights.outcomePrediction} />
+                        )}
+                      </article>
+                    </section>
 
-              <section className="ins-section ins-section-full">
-                <NextBestActionsCard items={displayInsights.nextBestActions} loading={generating} />
-              </section>
+                    <section className="ins-section ins-section-full">
+                      <ManagerSummaryCard
+                        text={insights?.managerSummary ?? ""}
+                        loading={generating || !insights}
+                        userNote={insightsUserEdits.managerSummary}
+                        editsDisabled={generating || !storedInsights}
+                        onUserNoteChange={(managerSummary) => patchInsightsEdits({ managerSummary })}
+                      />
+                    </section>
 
-              <section className="ins-section ins-section-full">
-                <EvidenceSnippetsCard
-                  items={displayInsights.evidenceSnippets}
-                  loading={generating}
-                  mobile={isMobile}
-                  onSeek={onSeek}
-                />
-              </section>
+                    <section className="ins-section ins-section-full">
+                      <NextBestActionsCard
+                        items={insights?.nextBestActions ?? []}
+                        loading={generating || !insights}
+                        userItems={insightsUserEdits.nextBestActions}
+                        editsDisabled={generating || !storedInsights}
+                        onUserItemsChange={(nextBestActions) => patchInsightsEdits({ nextBestActions })}
+                      />
+                    </section>
+
+                    <section className="ins-section ins-section-full">
+                      <EvidenceSnippetsCard
+                        items={insights?.evidenceSnippets ?? []}
+                        loading={generating || !insights}
+                        mobile={isMobile}
+                        onSeek={onSeek}
+                      />
+                    </section>
+                  </div>
+                </>
+              )}
+
+              <CustomInsightSections items={customInsightItems} loading={customGenerating} />
             </div>
-          </div>
+          )}
         </div>
 
-        {showSidebar && (
+        {showSidebar && hasGeneratedInsights && (
           <div className="ins-studio-sidebar-wrap">
             <InsightsRightSidebar
               packKey={packKey}
@@ -352,7 +459,7 @@ export function InsightsStudioTab({
         )}
       </div>
 
-      {isMobile && (
+      {isMobile && hasGeneratedInsights && (
         <>
           <MobileInsightsActionBar
             onPacks={() => setMobileSheet("packs")}
@@ -387,7 +494,7 @@ export function InsightsStudioTab({
         </>
       )}
 
-      {!showSidebar && isTablet && (
+      {!showSidebar && isTablet && hasGeneratedInsights && (
         <div className="ins-tablet-sidebar">
           <InsightsRightSidebar
             packKey={packKey}

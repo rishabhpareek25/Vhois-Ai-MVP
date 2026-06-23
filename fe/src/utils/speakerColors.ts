@@ -36,9 +36,10 @@ export function getSpeakerColor(speakerId: string): string {
 
 export function speakerChipStyle(color: string): CSSProperties {
   return {
-    backgroundColor: `${color}22`,
-    borderColor: `${color}66`,
+    backgroundColor: `${color}30`,
+    borderColor: `${color}99`,
     color,
+    fontWeight: 600,
   };
 }
 

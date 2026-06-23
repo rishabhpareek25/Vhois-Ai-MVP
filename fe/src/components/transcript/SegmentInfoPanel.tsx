@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { IconCopy, IconPlay } from "../icons/Icons";
+import { useEffect, useState } from "react";
 import type { Speaker, TranscriptSegment } from "../../types/recording";
-import { getSpeakerName } from "../../utils/recordingAdapters";
+import { getSpeakerName, canSplitSegmentAt } from "../../utils/recordingAdapters";
+import { IconCopy, IconPlay, IconScissors } from "../icons/Icons";
 import { getSpeakerColor, speakerChipStyle } from "../../utils/speakerColors";
 import { formatTime, formatDuration } from "../../utils/time";
 import { copyText } from "../../utils/export";
@@ -9,27 +9,37 @@ import { copyText } from "../../utils/export";
 type Props = {
   selectedSegment: TranscriptSegment | null;
   speakers: Speaker[];
+  currentTime: number;
   onAssignSpeaker: (segmentId: string, speakerId: string) => void;
   onPlaySegment: (segmentId: string) => void;
   onUpdateText: (segmentId: string, text: string) => void;
+  onSplitAtPlayhead: () => void;
 };
 
 export function SegmentInfoPanel({
   selectedSegment,
   speakers,
+  currentTime,
   onAssignSpeaker,
   onPlaySegment,
   onUpdateText,
+  onSplitAtPlayhead,
 }: Props) {
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState("");
+
+  useEffect(() => {
+    setEditing(false);
+    setEditText(selectedSegment?.text ?? "");
+  }, [selectedSegment?.id, selectedSegment?.text]);
 
   if (!selectedSegment) {
     return (
       <div className="tx-inspector tx-inspector-empty">
         <p className="tx-inspector-title">Choose a segment</p>
         <p className="tx-inspector-hint">
-          Select any waveform or transcript segment to inspect timing, speaker, and text.
+          Select a waveform or transcript segment to inspect it, or drag on the waveform to mark audio
+          and assign a speaker.
         </p>
       </div>
     );
@@ -38,6 +48,7 @@ export function SegmentInfoPanel({
   const color = getSpeakerColor(selectedSegment.speakerId);
   const dur = selectedSegment.end - selectedSegment.start;
   const idx = selectedSegment.id.split("-").pop();
+  const canSplit = canSplitSegmentAt(selectedSegment, currentTime);
 
   const startEdit = () => {
     setEditText(selectedSegment.text);
@@ -86,6 +97,25 @@ export function SegmentInfoPanel({
             </option>
           ))}
         </select>
+      </div>
+
+      <div className="tx-inspector-split">
+        <button
+          type="button"
+          className={`tx-inspector-split-btn ${canSplit ? "" : "disabled"}`}
+          disabled={!canSplit}
+          title={canSplit ? `Split at ${formatTime(currentTime)}` : "Scrub inside this segment to split"}
+          aria-label={canSplit ? `Split segment at ${formatTime(currentTime)}` : "Scrub inside segment to split"}
+          onClick={onSplitAtPlayhead}
+        >
+          <IconScissors size={15} />
+          <span>Split at {formatTime(currentTime)}</span>
+        </button>
+        <p className="tx-inspector-split-hint">
+          {canSplit
+            ? "Cut here to assign a different speaker to the next part."
+            : "Scrub the waveform to the turn point, then split."}
+        </p>
       </div>
 
       <div className="tx-inspector-field">

@@ -28,7 +28,7 @@ export const LANGUAGES: { code: string; label: string }[] = [
 
 export type SpeakerMode = "auto" | "exact" | "range";
 
-export type AppView = "library" | "new-audio" | "detail";
+export type AppView = "library" | "new-audio" | "detail" | "live-stream" | "profile";
 
 export type DetailTab = "transcript" | "mom" | "speakers" | "insights" | "raw";
 

@@ -27,6 +27,7 @@ export type GeneratedActionItem = {
   dueDate?: string;
   status?: "open" | "done" | "blocked";
   priority?: "low" | "medium" | "high";
+  isUserAdded?: boolean;
 };
 
 export type GeneratedMinutes = {
@@ -44,6 +45,14 @@ export type GeneratedMinutes = {
   whatsappSummary?: string;
   emailDraft?: string;
   pressNote?: string;
+  customSections: MomCustomSection[];
+};
+
+export type MomCustomSection = {
+  id: string;
+  title: string;
+  content: string;
+  prompt: string;
 };
 
 export type MinutesVersionEntry = {

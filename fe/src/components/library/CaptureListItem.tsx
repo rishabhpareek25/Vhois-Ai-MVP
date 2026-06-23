@@ -1,4 +1,4 @@
-import { IconChevronRight, IconFileAudio } from "../icons/Icons";
+import { IconChevronRight, IconFileAudio, IconPencil, IconRefresh, IconTrash } from "../icons/Icons";
 import type { JobListItem } from "../../types";
 import { formatDateTime } from "../../utils/audio";
 import { statusLabel } from "../../utils/helpers";
@@ -15,6 +15,8 @@ export type CaptureItemProps = {
   onRenameSave: () => void;
   onRenameCancel: () => void;
   onDelete: () => void;
+  retrying?: boolean;
+  onRetry?: () => void;
 };
 
 function statusKind(s: string) {
@@ -36,6 +38,8 @@ export function CaptureListItem({
   onRenameSave,
   onRenameCancel,
   onDelete,
+  retrying,
+  onRetry,
 }: CaptureItemProps) {
   const kind = statusKind(job.status);
   const name = job.fileName || "Untitled capture";
@@ -55,9 +59,11 @@ export function CaptureListItem({
           }}
         />
         <div className="lib-item-edit-actions">
-          <button type="button" className="lib-item-link" disabled={renameBusy} onClick={onRenameCancel}>Cancel</button>
-          <button type="button" className="lib-item-link lib-item-link-strong" disabled={renameBusy || !editName.trim()} onClick={onRenameSave}>
-            {renameBusy ? "Saving…" : "Save"}
+          <button type="button" className="lib-icon-btn" disabled={renameBusy} onClick={onRenameCancel} aria-label="Cancel rename">
+            ✕
+          </button>
+          <button type="button" className="lib-icon-btn lib-icon-btn-primary" disabled={renameBusy || !editName.trim()} onClick={onRenameSave} aria-label="Save name">
+            {renameBusy ? "…" : "✓"}
           </button>
         </div>
       </div>
@@ -76,8 +82,17 @@ export function CaptureListItem({
         <IconChevronRight className="lib-item-chevron" size={18} />
       </button>
       <div className="lib-item-actions">
-        <button type="button" className="lib-item-link" onClick={onRenameStart}>Rename</button>
-        <button type="button" className="lib-item-link lib-item-link-danger" disabled={deleting} onClick={onDelete}>Delete</button>
+        {onRetry && (
+          <button type="button" className="lib-icon-btn" disabled={retrying} onClick={onRetry} title="Retry transcription" aria-label="Retry">
+            <IconRefresh size={15} className={retrying ? "spin" : undefined} />
+          </button>
+        )}
+        <button type="button" className="lib-icon-btn" onClick={onRenameStart} title="Rename" aria-label="Rename">
+          <IconPencil size={15} />
+        </button>
+        <button type="button" className="lib-icon-btn lib-icon-btn-danger" disabled={deleting} onClick={onDelete} title="Delete" aria-label="Delete">
+          <IconTrash size={15} />
+        </button>
       </div>
     </div>
   );

@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
 import { AppSidebar } from "./AppSidebar";
-import type { SidebarRoute } from "./sidebarTypes";
+import type { SidebarNavDef, SidebarRoute } from "./sidebarTypes";
 
 type Props = {
   open: boolean;
   activeRoute: SidebarRoute;
+  navItems: SidebarNavDef[];
   userEmail?: string;
   showSignOut: boolean;
   onNavigate: (route: SidebarRoute) => void;
@@ -15,6 +16,7 @@ type Props = {
 export function MobileSidebarDrawer({
   open,
   activeRoute,
+  navItems,
   userEmail,
   showSignOut,
   onNavigate,
@@ -53,6 +55,7 @@ export function MobileSidebarDrawer({
         <AppSidebar
           collapsed={false}
           activeRoute={activeRoute}
+          navItems={navItems}
           userEmail={userEmail}
           showSignOut={showSignOut}
           onNavigate={onNavigate}

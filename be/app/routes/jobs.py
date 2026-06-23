@@ -1,10 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 
 from app.auth.deps import get_current_user
 from app.auth.cognito import AuthUser
 from app.schemas import (
     AudioUrlResponse,
     DeleteJobResponse,
+    ImportLiveRequest,
+    ImportLiveResponse,
     JobListResponse,
     JobStatusResponse,
     RawJsonResponse,
@@ -29,6 +32,16 @@ def create_upload_url(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/import-live", response_model=ImportLiveResponse)
+def import_live(
+    request: ImportLiveRequest, user: AuthUser = Depends(get_current_user)
+) -> ImportLiveResponse:
+    try:
+        return job_service.import_live(request, user.user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/{job_id}/start", response_model=StartJobResponse)
 async def start_job(job_id: str, user: AuthUser = Depends(get_current_user)) -> StartJobResponse:
     return await job_service.start_job(job_id, user.user_id)
@@ -44,6 +57,12 @@ async def get_job_status(
 @router.get("/{job_id}/audio-url", response_model=AudioUrlResponse)
 def get_audio_url(job_id: str, user: AuthUser = Depends(get_current_user)) -> AudioUrlResponse:
     return job_service.get_audio_url(job_id, user.user_id)
+
+
+@router.get("/{job_id}/audio")
+def stream_audio(job_id: str, user: AuthUser = Depends(get_current_user)) -> Response:
+    data, content_type = job_service.stream_audio(job_id, user.user_id)
+    return Response(content=data, media_type=content_type, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.get("", response_model=JobListResponse)
